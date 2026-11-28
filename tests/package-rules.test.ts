@@ -23,4 +23,13 @@ describe('rules/run-agent.md', () => {
     expect(text).toContain('answered on its own');
     expect(text).toContain('it is binding');
   });
+
+  it('tells the agent to take the laziest change that works, without cutting reading or validation', async () => {
+    const text = await readFile(new URL('../rules/run-agent.md', import.meta.url), 'utf8');
+    expect(text).toContain('## Simplicity');
+    expect(text).toContain('laziest change that actually works');
+    expect(text).toContain('No unrequested abstractions');
+    expect(text).toContain('root cause');
+    expect(text).toContain('shortens the solution, never the reading');
+  });
 });

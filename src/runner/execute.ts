@@ -30,7 +30,6 @@ import { installPrePushHook } from './hook.ts';
 import {
   BASE_AGENT_ENV,
   COMPLETION_SIGNAL,
-  DEFAULT_CLAUDE_MODEL,
   type FollowUp,
   buildPrompt,
   formatReviewComment,
@@ -66,6 +65,12 @@ const defaultLoadRepoConfig = async (repoPath: string): Promise<RepoConfig> =>
 const defaultReadRules = (): Promise<string> =>
   readFile(join(FRACTORY_ROOT, 'rules', 'run-agent.md'), 'utf8');
 
+/**
+ * Coders run on Sonnet: a Ticket is scoped work against rules that already say what to do.
+ * An evaluating step (judging, reviewing) asks for the stronger model itself, as
+ * `ctx.agents.claude('claude-opus-5-5')`.
+ */
+const RUN_CLAUDE_MODEL = 'claude-sonnet-5-5';
 const DEFAULT_OPENCODE_MODEL = 'opencode-go/kimi-k3';
 
 const message = (error: unknown): string =>
@@ -747,7 +752,7 @@ class Executor {
     return {
       claude: (model, options) =>
         wire('claude', options, async (env) =>
-          sandcastle.claudeCode(model ?? process.env.FRACTORY_MODEL ?? DEFAULT_CLAUDE_MODEL, {
+          sandcastle.claudeCode(model ?? process.env.FRACTORY_MODEL ?? RUN_CLAUDE_MODEL, {
             ...options,
             env,
           }),
