@@ -34,6 +34,16 @@ Format a round like so:
 
 Word each question so "yes" accepts your recommended answer.
 
+### Silence accepts the recommendation
+
+The owner answers the questions where they disagree. Every question they do not mention is
+agreement with the recommendation you posted for it, so treat it as settled: name the answers you
+took as accepted in one line, and never ask that question again.
+
+The acceptance is of the recommendation they saw. If an answer they gave changes a recommendation
+still on the table, say so and put that question again with the new one; don't quietly carry the
+old answer forward.
+
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
 
 Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent with a fresh context window to find it; don't ask the user for anything you could look up yourself. Don't block on it: a running exploration is an unsettled prerequisite, so only the questions downstream of it wait for the sub-agent to report; ask the rest of the frontier now. The _decisions_ are the user's: put each to them and wait.
