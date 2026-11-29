@@ -281,6 +281,9 @@ const queueManualRun = async (
   return record;
 };
 
+/** A Ticket title cut to 40 characters, ellipsis included. */
+const cutTitle = (t: string) => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
+
 const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = {
   async tick(_args, env) {
     const factory = await loadFactory(env);
@@ -332,7 +335,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
     if (runs.length === 0) return env.out('No Runs.');
     env.out(
       formatTable([
-        ['ID', 'STATUS', 'MODE', 'FLOW', 'AGENTS', 'TICKET', 'TRIGGER', 'BRANCH', 'PR', 'UPDATED'],
+        ['ID', 'STATUS', 'MODE', 'FLOW', 'AGENTS', 'TICKET', 'TITLE', 'TRIGGER', 'BRANCH', 'PR', 'UPDATED'],
         ...runs.map((r) => [
           r.id,
           r.status,
@@ -340,6 +343,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
           r.flow ?? '-',
           r.agents?.join(',') || '-',
           r.ticketRef,
+          r.ticketTitle === undefined ? '-' : cutTitle(r.ticketTitle),
           r.trigger.kind,
           r.branch,
           r.prUrl ?? '-',
