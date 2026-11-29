@@ -175,7 +175,9 @@ The design proposal is part of what the owner approves, not a follow-up to it. S
 
 The agreed views on the canvas's main page are never edited here. A merged feature's page is folded
 back into them by `consolidate-design`, after the change is built and the binary rebuilt, so the main
-views keep being drawn from the real product rather than from a proposal.
+views keep being drawn from the real product rather than from a proposal — and the feature's page is
+deleted in the same pass. The page is working material for one decision, not a record: the record is
+the Spec, the pull request, and the main page it fed.
 
 
 ## Domain modeling

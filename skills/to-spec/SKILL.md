@@ -47,7 +47,9 @@ How it behaves from the user's perspective.
 ## Design
 
 The link to this feature's page on the design canvas, `<canvas url>#page-<feature>-v<version>`,
-and one line on what the flow shows. Omit the section for a Goal with no interface change.
+and one line on what the flow shows. The link is point-in-time: `consolidate-design` deletes the page
+once the change ships and the main views carry it, so name the page as well as linking it. Omit the
+section for a Goal with no interface change.
 
 ## User stories
 
