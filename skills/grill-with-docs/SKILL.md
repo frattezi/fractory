@@ -1,6 +1,7 @@
 ---
 name: grill-with-docs
 description: A relentless interview that turns a Goal into an agreed Spec, updating GLOSSARY.md and ADRs as decisions settle. Use at the start of any Goal, before to-spec.
+disable-model-invocation: true
 license: MIT
 metadata:
   source: https://github.com/mattpocock/skills (grill-with-docs, grilling, domain-modeling)
@@ -16,7 +17,7 @@ Run both disciplines below together for the whole session: grill the plan, and k
 
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
 
-Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the user's answers before the next round.
+Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the ones you can take _now_ without guessing at answers you haven't heard yet. Take the whole frontier each round — but you take most of it yourself. Only the decisions that pass the escalation test below are put to the user; the rest you decide, and you list them so they can be vetoed. Then wait for the user's answers before the next round.
 
 Format a round like so:
 
@@ -34,6 +35,58 @@ Format a round like so:
 
 Word each question so "yes" accepts your recommended answer.
 
+### The escalation test: ask only where the owner is needed
+
+The owner plans with a high-capability model on purpose. A question whose answer they would
+have agreed with is a question that should never have reached them. Target: **at most one
+decision in ten is escalated.**
+
+A frontier decision reaches the owner only if at least one is true:
+
+1. **Hard to reverse.** A contract another repository, a release, a migration or money depends
+   on; a public interface; a stored shape; anything whose undo costs real work.
+2. **Only they know it.** Product intent, priority, a taste or preference, a user-facing name,
+   a constraint that lives outside the repository. Nothing in the code, the schemas, the docs or
+   the git history can settle it.
+3. **Genuinely balanced.** You cannot rank the options and would not defend either one. A
+   recommendation you would defend is not a question — it is a decision you have already made.
+4. **It moves the scope.** It adds, cuts or redefines a deliverable of the Goal.
+
+Everything else you decide. Shape, naming inside the code, file layout, test seam, library
+already in `go.mod`, which existing pattern to follow, ordering, defaults, anything a neighbouring
+module answers: decide it, following the repository's rules and its existing patterns.
+
+Before escalating under 2, you must have looked: the repository, the schemas it names, the
+glossary, the ADRs, the git history. "I did not check" is not owner-only knowledge.
+
+### List what you decided alone
+
+Each round, under the escalated questions, print the decisions you took without them:
+
+```
+🔸 **Decided** (say the word and I change any of these)
+
+- <decision>: <the answer you took>. <Why it was below the bar, in a clause.>
+```
+
+One line each, no body, no recommendation arrow — these are not questions. The owner vetoes by
+naming one. The list carries into the Spec's `## Assumed decisions`, so nothing decided alone
+stays only in the chat.
+
+### Two rounds, not five
+
+Rounds multiply when each answer is allowed to open a fresh set of questions. It is not allowed:
+
+- A decision downstream of an escalated one you **decide yourself** once the answer lands. It
+  only becomes a question of its own if it passes the escalation test on its own merits.
+- A second round exists for one reason: an answer the owner gave invalidated a recommendation you
+  had not yet put to them, or opened a branch the escalation test catches.
+- **Past the second round, stop asking.** Decide the remainder, list it, and go to `to-spec`
+  with those decisions in `## Assumed decisions`. The Spec Gate is the owner's real veto point;
+  a third round of questions is doing the Gate's job twice.
+- A round with nothing to escalate is not a round. Say in one line that the frontier was yours
+  to decide, print the Decided list, and carry on.
+
 ### Silence accepts the recommendation
 
 The owner answers the questions where they disagree. Every question they do not mention is
@@ -44,11 +97,44 @@ The acceptance is of the recommendation they saw. If an answer they gave changes
 still on the table, say so and put that question again with the new one; don't quietly carry the
 old answer forward.
 
+### Publish the round as an Agent Surface
+
+When a round has escalated questions, publish it in a Fractory Manager session as a form as well
+as writing it as prose: a
+round is choices with a recommendation already selected, and stepping choices beats retyping
+"Q1 yes, Q2 option b". Follow the `agent-surface` skill, which carries the format and the
+command. Always write the prose round too — it is the fallback, and it is what the transcript
+keeps.
+
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
 
 Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent with a fresh context window to find it; don't ask the user for anything you could look up yourself. Don't block on it: a running exploration is an unsettled prerequisite, so only the questions downstream of it wait for the sub-agent to report; ask the rest of the frontier now. The _decisions_ are the user's: put each to them and wait.
 
 The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding. Then hand over to `to-spec`: the grilled Goal becomes a Spec, which the owner approves at the Spec Gate.
+
+### Draw the UI, don't describe it
+
+A decision about something the owner will look at is settled faster by seeing it than by reading a
+paragraph about it. So when a Goal touches the interface, and the project has a design canvas and a
+design system of its own, build with them and put pictures in the round:
+
+- **Quick prototype samples**, while the frontier is still open: one artboard per option, drawn only
+  as far as the decision needs, so a question about layout, state or wording is answered by pointing
+  at a frame. They are scratch, and a rejected option's artboard is removed once the decision is
+  made.
+- **A design proposal**, once the shape is agreed: the final views, drawn properly, for the general
+  proposal the owner approves at the Spec Gate. The Spec links the artboards instead of describing
+  the screens in prose.
+
+Find the pair before you draw anything, in this order: the `## Design` section of the repository's
+own `AGENTS.md`, which names the project's canvas and design system by link; then `list` the
+`Design System` and `Design` Artifact types and match by the project's name; then ask. A project with
+neither gets prose, and the gap is worth naming once.
+
+Never start a second canvas for a project that has one, and never invent a look a design system
+already answers: read its `README.md` and `tokens.json` first, and build the prototype from its
+tokens and components. New frames go on the project's existing canvas, in their own row with a
+title, so a round's samples stay separate from the agreed views.
 
 ## Domain modeling
 
