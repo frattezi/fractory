@@ -1,6 +1,6 @@
 ---
 name: consolidate-design
-description: Fold a shipped feature's design page back into the project's main design — the canvas's agreed views, the design system, and the repository's design doc — then retire the page. Use after a feature that changed the interface is merged and the product rebuilt, or when asked to consolidate, merge or tidy up feature designs.
+description: Fold a shipped feature's design page back into the project's main design — the canvas's agreed views, the design system, and the repository's design doc — then delete the page. Use after a feature that changed the interface is merged and the product rebuilt, or when asked to consolidate, merge or tidy up feature designs.
 license: MIT
 ---
 
@@ -91,20 +91,32 @@ again right before you send it, change only your keys, and move nothing the owne
 
 ## 4. Retire the feature page
 
-Once the change is in the main page:
+A consolidated page is **deleted**. The main page is the only record of what the product looks like,
+and a shipped proposal kept beside it is a second answer to the same question — the thing this whole
+arrangement exists to prevent. The history lives where history belongs: the merged pull request, the
+Spec that linked the page, and the repository's design doc.
 
-- Rename the page's title note to `<feature> v<version> — shipped <date>, #<pr>`, so the record says
-  what shipped and when.
-- Delete the artboards of **rejected options** still on it, and any earlier version's page for the
-  same feature (`<feature>-v1` goes when `<feature>-v2` ships). The latest shipped version stays as
-  history.
-- Removing an artboard or a page is the owner's action in the canvas, not yours: ask them to delete
-  it, name exactly what to delete, and say what you already folded in.
+So the consolidation is not finished until the page is gone, every version of it:
+
+- Every artboard that was on the feature's page, the flow frames, the close-ups and any rejected
+  option's leftovers.
+- The page entry itself, and its title note and stickies.
+- Earlier versions of the same feature (`<feature>-v1` as well as `<feature>-v2`) — nothing of the
+  proposal stays.
+
+**Removing an artboard or a page is the owner's action in the canvas, not yours.** So the last thing
+you do is ask them for it: name the page and list every artboard by title, say what you folded in and
+where it went, and do not report the consolidation as done until they confirm the page is deleted. A
+page you folded in but could not get deleted is the worst state of the three — say so plainly rather
+than leaving it unmentioned.
 
 ## 5. Report
 
-One line per thing: which views you redrew, what the captures were, what went into the design system
-and the doc, and what you are asking the owner to delete. Then the page link and the main page link.
+One line per thing: which views you redrew, what the captures were, and what went into the design
+system and the doc. Then the main page link, the pull request the change shipped in, and the
+deletion you are asking the owner for.
+
+Do not link the feature page: it is on its way out, and a link invites it back as a reference.
 
 A frame you could not capture is reported, never filled in.
 
@@ -115,5 +127,5 @@ A frame you could not capture is reported, never filled in.
 - [ ] Each change placed in the table, or explained
 - [ ] Main page artboards revised, not appended to
 - [ ] Design system and repository doc updated where the feature reached them
-- [ ] Feature page marked shipped, superseded versions named for deletion
+- [ ] Feature page and every version of it named for deletion, and confirmed deleted
 - [ ] Nothing redrawn from the proposal to get past the gate
