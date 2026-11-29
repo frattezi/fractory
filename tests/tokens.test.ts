@@ -117,6 +117,26 @@ describe('tokenReport', () => {
     expect(report.total).toEqual({ runs: 1, measured: 1, unmeasured: 0, usage: FIXTURE_USAGE });
   });
 
+  it('reads the usage recorded on the Run without touching a transcript', async () => {
+    const usage = { input: 1, output: 2, cacheCreation: 3, cacheRead: 4 };
+    const store: TranscriptStore = {
+      index: async () => {
+        throw new Error('transcripts must not be read');
+      },
+      lines: () => linesOf([]),
+    };
+    const report = await tokenReport({
+      runs: [makeRun({ id: 'a', sessionId: 's1', tokens: { usage } })],
+      store,
+    });
+    expect(report.runs[0]?.usage).toEqual(usage);
+    expect(report.total.usage).toEqual(usage);
+  });
+
+  it('parses a record without the tokens field', () => {
+    expect(RunRecordSchema.parse(makeRun({ id: 'a' })).tokens).toBeUndefined();
+  });
+
   it('reports a missing transcript as unmeasured and counts it in the total', async () => {
     const dir = await projects([
       { project: 'p', sessionId: 's1', body: usageLine({ input_tokens: 4 }) },

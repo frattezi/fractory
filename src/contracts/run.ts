@@ -56,6 +56,32 @@ export type RunResult = z.infer<typeof RunResultSchema>;
 export const RunStatusSchema = z.enum(['queued', 'running', 'done', 'failed', 'needs-human']);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
+const TokenCount = z.number().int().nonnegative();
+
+/** Tokens a Run's agent sessions used, summed from the agent's transcript. No currency. */
+export const TokenUsageSchema = z.object({
+  input: TokenCount,
+  output: TokenCount,
+  cacheCreation: TokenCount,
+  cacheRead: TokenCount,
+});
+export type TokenUsage = z.infer<typeof TokenUsageSchema>;
+
+/** Why a Run has no token count. Never estimated: it is listed and counted instead. */
+export const UnmeasuredReasonSchema = z.enum([
+  'no-session',
+  'no-transcript',
+  'agent-keeps-no-transcript',
+  'transcript-unreadable',
+]);
+export type UnmeasuredReason = z.infer<typeof UnmeasuredReasonSchema>;
+
+/** A Run's token usage, or the reason it is unmeasured. */
+export const RunTokensSchema = z.union([
+  z.object({ usage: TokenUsageSchema }),
+  z.object({ unmeasured: UnmeasuredReasonSchema }),
+]);
+
 export const RunRecordSchema = z.object({
   version: z.literal(RUN_RECORD_VERSION),
   id: z.string(),
@@ -93,6 +119,8 @@ export const RunRecordSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   finishedAt: z.string().datetime().optional(),
+  /** Token usage when the Run finished, or why it is unmeasured. Optional: still version 1. */
+  tokens: RunTokensSchema.optional(),
   /** Last PR state `tick` read; MERGED/CLOSED PRs are never read again. Optional: still version 1. */
   prState: z.enum(['OPEN', 'MERGED', 'CLOSED']).optional(),
   /** When cleanup removed the worktree; cleanup skips Runs that have it. Optional: still version 1. */
