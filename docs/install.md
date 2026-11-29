@@ -48,6 +48,10 @@ that repo and every repo after it, and the command exits non-zero. It performs n
 whatever is checked out, dirty or on a Run's branch, is built as it stands. `fractory config show`
 reports the list.
 
+This repository's own list ends with `fractory install`: a merged change to `skills/` is only live once
+it is installed into `~/.claude/skills`, and `installSkills` leaves a skill directory without a
+`.fractory-owned` marker alone, so hand-edited skills are never overwritten.
+
 ## 3. Learned Facts: ai-memory
 
 Learned Facts are captured only by ai-memory (ADR 0004).
