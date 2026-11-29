@@ -1055,7 +1055,8 @@ describe('executeRun: a stacked Run whose blocker landed while it worked', () =>
         const key = args.join(' ');
         if (key === 'diff --name-only --diff-filter=U') return 'src/a.ts\n';
         if (key.startsWith('log --reverse --oneline')) return 'c0ffee Raise the height\n';
-        if (key.includes('REBASE_HEAD')) return inProgress ? 'c0ffee' : '';
+        if (key === 'rev-parse --git-path rebase-merge') return inProgress ? tmpdir() : '/nowhere';
+        if (key.includes('REBASE_HEAD')) return 'c0ffee'; // stale: git leaves it after a rebase
         return undefined;
       },
     });
@@ -1286,7 +1287,8 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
         const key = args.join(' ');
         if (key === 'diff --name-only --diff-filter=U') return 'migrations/index.ts\nsrc/a.ts\n';
         if (key.startsWith('log --reverse --oneline')) return 'c0ffee Raise the height\n';
-        if (key.includes('REBASE_HEAD')) return inProgress ? 'c0ffee' : '';
+        if (key === 'rev-parse --git-path rebase-merge') return inProgress ? tmpdir() : '/nowhere';
+        if (key.includes('REBASE_HEAD')) return 'c0ffee'; // stale: git leaves it after a rebase
         return undefined;
       },
     });
@@ -1308,7 +1310,18 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     expect(prompt).toContain('<replayed-commits>\nc0ffee Raise the height\n</replayed-commits>');
     expect(gitCalls(t)).not.toContain('rebase --abort');
     expect(record.baseSha).toBe('main-tip-sha');
+    // REBASE_HEAD is stale (git leaves it after the rebase); rebase-merge is gone, so it publishes.
     expect(pushed(t.calls)).toHaveLength(1);
+  });
+
+  it('a branch an earlier Run already rebased is pushed with a lease on the remote tip', async () => {
+    const t = await adopting({ trigger: { kind: 'manual' }, inHistory: ['main-tip-sha'] });
+    await earlier(t);
+    const record = await executeRun('run1', t.deps);
+
+    expect(record.status).toBe('done');
+    expect(rebases(t)).toEqual([]);
+    expect(pushed(t.calls)[0]?.args).toContain('--force-with-lease=fractory/1:pushed-sha');
   });
 
   it('a rebase the agent leaves unfinished is aborted and stops the Run without publishing', async () => {
