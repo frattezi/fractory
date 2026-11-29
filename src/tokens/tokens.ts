@@ -3,7 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
-import type { RunRecord } from '../contracts/run.ts';
+import type { RunRecord, TokenUsage, UnmeasuredReason } from '../contracts/run.ts';
 
 /**
  * What Runs cost, in tokens (Spec 0006). Joins the Run registry to the agent CLI's transcripts
@@ -11,19 +11,7 @@ import type { RunRecord } from '../contracts/run.ts';
  * can change.
  */
 
-export interface TokenUsage {
-  input: number;
-  output: number;
-  cacheCreation: number;
-  cacheRead: number;
-}
-
-/** Why a Run has no token count. Never estimated: it is listed and counted instead. */
-export type UnmeasuredReason =
-  | 'no-session'
-  | 'no-transcript'
-  | 'agent-keeps-no-transcript'
-  | 'transcript-unreadable';
+export type { TokenUsage, UnmeasuredReason };
 
 export interface RunTokens {
   runId: string;
@@ -196,6 +184,27 @@ export const parseSince = (value: string): Date => {
   return date;
 };
 
+/** One Run's token usage from its transcript, or why it cannot be measured. */
+export const measureRun = async (
+  run: RunRecord,
+  store: TranscriptStore,
+  index?: Map<string, string>,
+): Promise<{ usage: TokenUsage } | { unmeasured: UnmeasuredReason }> => {
+  if (!run.sessionId) {
+    return { unmeasured: keepsTranscript(run) ? 'no-session' : 'agent-keeps-no-transcript' };
+  }
+  const path = (index ?? (await store.index())).get(run.sessionId);
+  if (!path) {
+    return { unmeasured: keepsTranscript(run) ? 'no-transcript' : 'agent-keeps-no-transcript' };
+  }
+  try {
+    return { usage: await sumTranscript(store.lines(path)) };
+  } catch {
+    // A failed read proves nothing about the Run: report it unmeasured, never as zero.
+    return { unmeasured: 'transcript-unreadable' };
+  }
+};
+
 export const tokenReport = async (input: {
   runs: RunRecord[];
   store: TranscriptStore;
@@ -209,7 +218,9 @@ export const tokenReport = async (input: {
     .filter((r) => !repoPath || resolve(r.repoPath) === repoPath)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 
-  const index = selected.some((r) => r.sessionId) ? await input.store.index() : new Map();
+  const recorded = (r: RunRecord) => r.tokens && 'usage' in r.tokens;
+  const need = selected.filter((r) => r.sessionId && !recorded(r));
+  const index = need.length > 0 ? await input.store.index() : new Map<string, string>();
   const runs: RunTokens[] = [];
   for (const run of selected) {
     const base: RunTokens = {
@@ -221,25 +232,13 @@ export const tokenReport = async (input: {
       status: run.status,
       ...(run.sessionId && { sessionId: run.sessionId }),
     };
-    const path = run.sessionId ? index.get(run.sessionId) : undefined;
-    if (!run.sessionId) {
-      runs.push({
-        ...base,
-        unmeasured: keepsTranscript(run) ? 'no-session' : 'agent-keeps-no-transcript',
-      });
-    } else if (!path) {
-      runs.push({
-        ...base,
-        unmeasured: keepsTranscript(run) ? 'no-transcript' : 'agent-keeps-no-transcript',
-      });
-    } else {
-      try {
-        runs.push({ ...base, usage: await sumTranscript(input.store.lines(path)) });
-      } catch {
-        // A failed read proves nothing about the Run: report it unmeasured, never as zero.
-        runs.push({ ...base, unmeasured: 'transcript-unreadable' });
-      }
-    }
+    // The value recorded when the Run finished wins; otherwise measure it now.
+    runs.push({
+      ...base,
+      ...(run.tokens && 'usage' in run.tokens
+        ? run.tokens
+        : await measureRun(run, input.store, index)),
+    });
   }
 
   const [total] = rollup(runs, () => 'total');

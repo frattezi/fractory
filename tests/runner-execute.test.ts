@@ -197,6 +197,7 @@ const setup = async (options: Setup = {}) => {
     loadRepoConfig: async () => config,
     readRules: async () => 'RULES',
     sandcastle,
+    transcripts: { index: async () => new Map(), lines: async function* () {} },
   };
   const hookScript = () => readFile(join(gitDir, 'fractory-hooks', 'pre-push'), 'utf8');
   return {
@@ -225,6 +226,27 @@ describe('executeRun', () => {
     const open = await setup();
     await executeRun('run1', open.deps);
     expect(open.agentRequests[0]?.sandbox).toMatchObject({ cpus: undefined });
+  });
+
+  it("records the finished Run's token usage, or why it is unmeasured", async () => {
+    const t = await setup();
+    const measured = await executeRun('run1', {
+      ...t.deps,
+      transcripts: {
+        index: async () => new Map([['sess-1', 'p']]),
+        lines: async function* () {
+          yield JSON.stringify({
+            message: { id: 'm', usage: { input_tokens: 3, output_tokens: 4 } },
+          });
+        },
+      },
+    });
+    expect(measured.tokens).toEqual({
+      usage: { input: 3, output: 4, cacheCreation: 0, cacheRead: 0 },
+    });
+
+    const u = await setup();
+    expect((await executeRun('run1', u.deps)).tokens).toEqual({ unmeasured: 'no-transcript' });
   });
 
   it('pushes, opens the PR, moves the Ticket to in_review and records everything', async () => {

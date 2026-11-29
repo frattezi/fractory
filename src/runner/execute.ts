@@ -1,4 +1,5 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Worktree } from '@ai-hero/sandcastle';
 import { z } from 'zod';
@@ -24,6 +25,7 @@ import {
   readRunComments,
 } from '../registry/comments.ts';
 import { RunRegistry } from '../registry/registry.ts';
+import { type TranscriptStore, fileTranscriptStore, measureRun } from '../tokens/tokens.ts';
 import { MissingCredentialError, refuseEnvCredentials, resolveCredentials } from './credentials.ts';
 import { type Exec, FRACTORY_ROOT, defaultExec } from './exec.ts';
 import { installPrePushHook } from './hook.ts';
@@ -54,6 +56,8 @@ export interface ExecuteDeps {
   pid?: number;
   /** CPU cap for the Run's container (`FactoryConfig.resources.cpusPerRun`); none when unset. */
   cpus?: number;
+  /** Where agent transcripts are read from to record a Run's token usage; `~/.claude/projects` by default. */
+  transcripts?: TranscriptStore;
 }
 
 const GhPrListSchema = z.array(z.object({ url: z.string().url() }));
@@ -111,10 +115,13 @@ interface PushTarget {
 class Executor {
   private readonly registry: RunRegistry;
   private readonly exec: Exec;
+  private readonly transcripts: TranscriptStore;
 
   constructor(private readonly deps: ExecuteDeps) {
     this.registry = deps.registry ?? new RunRegistry(FactoryConfigSchema.parse({}).registryDir);
     this.exec = deps.exec ?? defaultExec;
+    this.transcripts =
+      deps.transcripts ?? fileTranscriptStore(join(homedir(), '.claude', 'projects'));
   }
 
   private async log(record: RunRecord, line: string): Promise<void> {
@@ -783,8 +790,19 @@ class Executor {
     }
   }
 
-  private finish(id: string, patch: Partial<RunRecord>): Promise<RunRecord> {
-    return this.registry.update(id, { ...patch, finishedAt: new Date().toISOString() });
+  private async finish(id: string, patch: Partial<RunRecord>): Promise<RunRecord> {
+    const current = await this.registry.get(id);
+    const tokens = current
+      ? await measureRun({ ...current, ...patch }, this.transcripts).catch(
+          // A failed read proves nothing: record why, never a guess.
+          () => ({ unmeasured: 'transcript-unreadable' as const }),
+        )
+      : undefined;
+    return this.registry.update(id, {
+      ...patch,
+      ...(tokens && { tokens }),
+      finishedAt: new Date().toISOString(),
+    });
   }
 
   /**
