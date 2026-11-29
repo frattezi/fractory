@@ -17,7 +17,11 @@ Take the current conversation and the codebase and write a **Spec**: a Goal afte
 3. Sketch the test seams. Prefer existing seams, use the highest one possible, and aim for one. Confirm them with the owner.
 4. Pick the number: list `docs/specs/`, take the highest `NNNN` and add one (four digits, `0001` when empty). The file is `docs/specs/NNNN-<kebab-slug>.md`.
 5. Write the Spec with the template below.
-6. **Stop at the Spec Gate.** Tell the owner where the file is and ask them to approve it. Do not run `to-tickets`, create Tickets or start any implementation until they say it is approved. When they approve, set `Status: accepted (<date>)` in the file.
+6. If the Goal changes the interface, `grill-with-docs` left a design proposal on its own page of
+   the project's design canvas, named `<feature>-v<version>`. Link that page from the Spec's
+   `## Design` section and do not describe the screens in prose. If the Goal touches the interface
+   and no such page exists, the Goal is not grilled: send the owner back to `grill-with-docs`.
+7. **Stop at the Spec Gate.** Tell the owner where the file is and ask them to approve it. Do not run `to-tickets`, create Tickets or start any implementation until they say it is approved. When they approve, set `Status: accepted (<date>)` in the file.
 
 In a Work Mode repo (`fractory config show` reports `"mode": "work"`) the Spec is committed to a shared repository: write it as a developer would, with no mention of Fractory, agents, Claude or AI tooling.
 
@@ -39,6 +43,11 @@ What this Spec deliberately does not do.
 ## Solution
 
 How it behaves from the user's perspective.
+
+## Design
+
+The link to this feature's page on the design canvas, `<canvas url>#page-<feature>-v<version>`,
+and one line on what the flow shows. Omit the section for a Goal with no interface change.
 
 ## User stories
 

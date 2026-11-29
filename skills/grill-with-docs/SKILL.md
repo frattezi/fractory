@@ -116,25 +116,67 @@ The session is done when the frontier is empty: every branch of the design tree 
 
 A decision about something the owner will look at is settled faster by seeing it than by reading a
 paragraph about it. So when a Goal touches the interface, and the project has a design canvas and a
-design system of its own, build with them and put pictures in the round:
+design system of its own, build with them and put pictures in the round.
 
-- **Quick prototype samples**, while the frontier is still open: one artboard per option, drawn only
-  as far as the decision needs, so a question about layout, state or wording is answered by pointing
-  at a frame. They are scratch, and a rejected option's artboard is removed once the decision is
-  made.
-- **A design proposal**, once the shape is agreed: the final views, drawn properly, for the general
-  proposal the owner approves at the Spec Gate. The Spec links the artboards instead of describing
-  the screens in prose.
+#### Find the pair before you draw anything
 
-Find the pair before you draw anything, in this order: the `## Design` section of the repository's
-own `AGENTS.md`, which names the project's canvas and design system by link; then `list` the
-`Design System` and `Design` Artifact types and match by the project's name; then ask. A project with
-neither gets prose, and the gap is worth naming once.
+In this order: the `## Design` section of the repository's own `AGENTS.md`, which names the project's
+canvas and design system by link; then `list` the `Design System` and `Design` Artifact types and
+match by the project's name; then ask. A project with neither gets prose, and the gap is worth naming
+once.
 
 Never start a second canvas for a project that has one, and never invent a look a design system
-already answers: read its `README.md` and `tokens.json` first, and build the prototype from its
-tokens and components. New frames go on the project's existing canvas, in their own row with a
-title, so a round's samples stay separate from the agreed views.
+already answers: read its `README.md` and `tokens.json` first, and build from its tokens and
+components.
+
+#### One page per feature, named and versioned
+
+Every Goal that changes the interface gets **its own page** on the project's existing canvas. Never
+loose frames on the page that holds the agreed views, and never a second canvas.
+
+The page is named `<feature>-v<version>`: the feature in kebab-case, then the version of the
+proposal, starting at `v1`. A proposal the owner sends back for rework stays on the same page; a
+design revisited after the first one shipped opens `v2`. The page carries a title note naming the
+feature and the version, and a sticky saying what the frames were drawn from and which strings and
+numbers are invented.
+
+#### Show the whole screen
+
+A frame showing a card, a row or a chip on its own says what the change looks like and nothing about
+where it sits, how big it is next to everything else, or what it covers. The owner has to see the
+product. So:
+
+- **At least one full-screen frame**, at the size the product is really drawn at, with the change in
+  it and the rest of the interface around it — before any close-up exists.
+- **Then the flow, left to right**: one full screen per step. Before, the thing opened, each state it
+  passes through, after. A state the owner can reach is a frame.
+- **Close-ups are an addition, never the deliverable.** They go in a second row below the flow,
+  titled as secondary, and only for detail a full screen cannot show.
+
+Count frames by states, not by components: five screens of one flow beat fifteen cards of one screen.
+Past about eight frames the Goal is too big to show at once — say so instead of fragmenting it.
+
+#### The two kinds of frame
+
+- **Prototype samples**, while the frontier is still open: one artboard per option, drawn only as far
+  as the decision needs, so a question about layout, state or wording is answered by pointing at a
+  frame. They go in their own titled row on the feature's page, and a rejected option's artboard is
+  removed once the decision is made.
+- **The design proposal**, once the shape is agreed: the flow above, drawn properly against the
+  design system. This is what the owner approves.
+
+#### Deliver it with the plan
+
+The design proposal is part of what the owner approves, not a follow-up to it. So:
+
+- `to-spec` is not reached until the feature's page holds the flow.
+- The Spec links the page instead of describing the screens in prose.
+- You send the owner **the page link** (`<canvas url>#page-<page id>`), not a list of frame names.
+
+The agreed views on the canvas's main page are never edited here. A merged feature's page is folded
+back into them by `consolidate-design`, after the change is built and the binary rebuilt, so the main
+views keep being drawn from the real product rather than from a proposal.
+
 
 ## Domain modeling
 

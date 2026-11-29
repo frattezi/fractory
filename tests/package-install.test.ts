@@ -57,6 +57,7 @@ describe('installSkills', () => {
       expect.arrayContaining([
         'grill-with-docs',
         'to-spec',
+        'consolidate-design',
         'to-tickets',
         'research',
         'handoff',
