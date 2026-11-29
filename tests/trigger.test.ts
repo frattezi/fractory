@@ -4,7 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { parseRelations } from '../src/adapters/relations.ts';
 import { ResourceLimitsSchema } from '../src/contracts/factory-config.ts';
 import type { RepoConfig } from '../src/contracts/repo-config.ts';
-import { type Trigger, answerRequestPath, rerunRequestPath, runKey } from '../src/contracts/run.ts';
+import {
+  RunRecordSchema,
+  type Trigger,
+  answerRequestPath,
+  rerunRequestPath,
+  runKey,
+} from '../src/contracts/run.ts';
 import type { Ticket } from '../src/contracts/ticket.ts';
 import type { HostLoad } from '../src/policy/resources.ts';
 import { branchFor, byTicketOrder } from '../src/trigger/queue.ts';
@@ -53,6 +59,22 @@ describe('ticket-ready Trigger', () => {
     expect(runs.find((r) => r.ticketRef === 'github:me/app#2')?.blockedBy).toEqual([
       'github:me/app#3',
     ]);
+  });
+
+  it('stores the Ticket title whole on the Run, past 40 characters and with an emoji', async () => {
+    const h = await makeHarness();
+    const title = 'Ship the 🚀 Fancy Title, with Punctuation! and a length well beyond forty';
+    h.source.tickets.set('github:me/app#1', makeTicket(1, 'ready', title));
+    await tick(h.deps);
+    expect((await h.registry.list())[0]?.ticketTitle).toBe(title);
+  });
+
+  it('parses a Run record that has no ticketTitle', async () => {
+    const h = await makeHarness();
+    h.source.tickets.set('github:me/app#1', makeTicket(1));
+    await tick(h.deps);
+    const { ticketTitle: _, ...older } = { ...(await h.registry.list())[0]!, ticketTitle: '' };
+    expect(RunRecordSchema.safeParse(older).success).toBe(true);
   });
 
   it('is idempotent: two ticks never create a duplicate Run, even if the tracker still says ready', async () => {
