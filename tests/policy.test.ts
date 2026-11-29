@@ -6,7 +6,7 @@ import {
   requiresTicketGate,
 } from '../src/contracts/repo-config.ts';
 import { type RunRecord, RunRecordSchema, type RunStatus } from '../src/contracts/run.ts';
-import type { TicketRef, TicketStatus } from '../src/contracts/ticket.ts';
+import type { TicketRef, TicketSource, TicketStatus } from '../src/contracts/ticket.ts';
 import {
   type BlockerLookup,
   type DependencyTicket,
@@ -421,7 +421,9 @@ describe('resolveDependencies', () => {
     {
       name: 'an open blocker in a managed repository holds, naming its state',
       ready: [t(5, ['github:me/lib#1'])],
-      blockers: [['github:me/lib#1', found({ ...t(1, [], 'in_progress'), ref: 'github:me/lib#1' })]],
+      blockers: [
+        ['github:me/lib#1', found({ ...t(1, [], 'in_progress'), ref: 'github:me/lib#1' })],
+      ],
       expected: ['#5 hold github:me/lib#1: not done: in progress, no Run yet'],
     },
     {
@@ -447,9 +449,7 @@ describe('resolveDependencies', () => {
         ['github:me/lib#1', { kind: 'missing' }],
         ['github:me/lib#2', { kind: 'unreadable' }],
       ],
-      expected: [
-        '#5 hold github:me/lib#1: does not exist; github:me/lib#2: could not be read',
-      ],
+      expected: ['#5 hold github:me/lib#1: does not exist; github:me/lib#2: could not be read'],
     },
     {
       name: 'a blocker in another repository or tracker',
@@ -526,7 +526,11 @@ describe('resolveDependencies', () => {
       config,
       { get: async () => Promise.reject(new Error('same-repo source must not be used')) },
       () => {},
-      (r) => (r.startsWith('github:me/lib#') ? { get } : undefined),
+      // The read only needs the dependency fields of a Ticket.
+      (r) =>
+        r.startsWith('github:me/lib#')
+          ? ({ get } as unknown as Pick<TicketSource, 'get'>)
+          : undefined,
     );
     expect(get).toHaveBeenCalledTimes(1);
     expect([...lookups.keys()]).toEqual(['github:me/lib#1']);

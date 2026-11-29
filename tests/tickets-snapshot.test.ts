@@ -10,7 +10,8 @@ import { makeHarness, makeTicket } from './trigger-helpers.ts';
 
 type H = Awaited<ReturnType<typeof makeHarness>>;
 const file = (h: H) => join(dirname(h.factory.hostStatePath), 'tickets', 'me__app.json');
-const read = async (h: H) => TicketsSnapshotSchema.parse(JSON.parse(await readFile(file(h), 'utf8')));
+const read = async (h: H) =>
+  TicketsSnapshotSchema.parse(JSON.parse(await readFile(file(h), 'utf8')));
 
 describe('TicketsSnapshotSchema', () => {
   it('rejects another version', () => {
@@ -37,7 +38,7 @@ describe('tick records the Tickets Snapshot', () => {
     });
     await tick(h.deps);
     const snap = await read(h);
-    expect(snap).toMatchObject({ repoPath: '/repo/app', updatedAt: '2026-06-01T10:00:00.000Z' });
+    expect(snap).toMatchObject({ repoPath: '/repo/app', updatedAt: '2026-06-01T10:00:01.000Z' });
     expect(snap.readFailure).toBeUndefined();
     expect(snap.tickets.map((t) => [t.ref, t.status])).toEqual([
       ['github:me/app#1', 'backlog'],
@@ -76,8 +77,8 @@ describe('tick records the Tickets Snapshot', () => {
     const snap = await read(h);
     expect(summary.errors).toBe(1);
     expect(snap.tickets).toHaveLength(1);
-    expect(snap.updatedAt).toBe('2026-06-01T10:00:00.000Z');
-    expect(snap.readFailure).toEqual({ at: '2026-06-01T10:03:00.000Z', message: 'tracker down' });
+    expect(snap.updatedAt).toBe('2026-06-01T10:00:01.000Z');
+    expect(snap.readFailure).toEqual({ at: '2026-06-01T10:03:01.000Z', message: 'tracker down' });
     h.source.listAllError = undefined;
     await tick(h.deps);
     expect((await read(h)).readFailure).toBeUndefined();

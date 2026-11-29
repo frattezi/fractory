@@ -1,5 +1,4 @@
 #!/usr/bin/env -S npx tsx
-import { ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
@@ -50,6 +49,7 @@ import { listAnswerRequests } from './registry/answers.ts';
 import { AutomationStore } from './registry/automations.ts';
 import { readHostState } from './registry/host-state.ts';
 import { RunRegistry } from './registry/registry.ts';
+import { ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
 import { agentLogPath, runAgent } from './runner/agent.ts';
 import { launchAutomationRun } from './runner/automation.ts';
 import { type Exec as RunnerExec, defaultExec as defaultRunnerExec } from './runner/exec.ts';
