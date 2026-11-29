@@ -1085,7 +1085,7 @@ class Executor {
     if (result.outcome === 'needs-human') {
       if (config.mode === 'personal') {
         try {
-          const body = `Needs a human (${result.reason}): ${result.question}`;
+          const body = `Needs a human (${result.reason}): ${result.question}\n\nAnswer with: fractory answer ${record.id} --body-file <path>`;
           assertOutboundAllowed(body, config.mode);
           await source.comment(record.ticketRef, body);
         } catch (error) {

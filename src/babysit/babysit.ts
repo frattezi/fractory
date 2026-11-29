@@ -60,12 +60,23 @@ export interface BabysitDeps {
    * failed read of external state proves nothing.
    */
   prBlockedReason?: (run: RunRecord) => Promise<string | undefined>;
+  /**
+   * The Tickets that must merge before this one, in any repository. Used to order the Tickets to
+   * drive. A read that fails returns nothing: the given order stands.
+   */
+  blockersOf?: (ticketRef: string) => Promise<string[]>;
+  /**
+   * Whether the stacking rules hold the Ticket (a blocker outside the Tickets being driven has not
+   * finished). A held Ticket with no Run is never started here: babysitting waits for the factory
+   * to start it. A read that fails returns false, so the Ticket is not waited on forever.
+   */
+  isHeld?: (ticketRef: string) => Promise<boolean>;
 }
 
 export interface BabysitInput {
-  /** Resolved repository path, as Run records carry it. */
-  repoPath: string;
-  /** The Tickets to drive, in the order they must be built. Empty means every unfinished Ticket. */
+  /** Resolved paths of the repositories whose unfinished Tickets are discovered when none is named. */
+  repoPaths: string[];
+  /** The Tickets to drive, from any repository; ordered blockers first. Empty means every unfinished Ticket. */
   tickets?: string[];
   pollMs: number;
   /** Deadline for one Ticket: from queueing its Run to its change merging. */
@@ -78,14 +89,10 @@ const byCreatedAt = (a: RunRecord, b: RunRecord): number => a.createdAt.localeCo
 const ACTIVE = new Set(['queued', 'running']);
 const STOPPED = new Set(['failed', 'needs-human']);
 
-/** The Ticket's newest Run in this repository, or undefined when it has none. */
-export const latestRun = (
-  runs: RunRecord[],
-  repoPath: string,
-  ticketRef: string,
-): RunRecord | undefined =>
+/** The Ticket's newest Run (a ref names one repository), or undefined when it has none. */
+export const latestRun = (runs: RunRecord[], ticketRef: string): RunRecord | undefined =>
   runs
-    .filter((r) => r.repoPath === repoPath && r.ticketRef === ticketRef)
+    .filter((r) => r.ticketRef === ticketRef)
     .sort(byCreatedAt)
     .at(-1);
 
@@ -99,9 +106,10 @@ export const isSettled = (run: RunRecord | undefined): boolean =>
  * left out, and so is one with no Run at all — babysitting never starts work the factory has not
  * been asked for.
  */
-export const unfinishedTickets = (runs: RunRecord[], repoPath: string): string[] => {
+export const unfinishedTickets = (runs: RunRecord[], repoPaths: string | string[]): string[] => {
+  const paths = [repoPaths].flat();
   const latest = new Map<string, RunRecord>();
-  for (const run of runs.filter((r) => r.repoPath === repoPath).sort(byCreatedAt)) {
+  for (const run of runs.filter((r) => paths.includes(r.repoPath)).sort(byCreatedAt)) {
     latest.set(run.ticketRef, run);
   }
   return [...latest.values()]
@@ -131,10 +139,10 @@ const babysitTicket = async (
   input: BabysitInput,
   ticketRef: string,
 ): Promise<BabysitTicketResult> => {
-  const { deps, repoPath, pollMs, perTicketMs } = input;
+  const { deps, pollMs, perTicketMs } = input;
   const deadline = deps.now().getTime() + perTicketMs;
 
-  let run = latestRun(await deps.listRuns(), repoPath, ticketRef);
+  let run = latestRun(await deps.listRuns(), ticketRef);
   let label = named(ticketRef, run);
   const titled = (r: RunRecord | undefined) =>
     r?.ticketTitle ? { ticketTitle: r.ticketTitle } : {};
@@ -145,6 +153,20 @@ const babysitTicket = async (
 
   if (run && ACTIVE.has(run.status)) {
     deps.out(`${label}: adopting Run ${short(run.id)} (${run.status})`);
+  } else if (!run && (await deps.isHeld?.(ticketRef).catch(() => false))) {
+    // The stacking rules hold it: the factory starts it when its blockers are done, not babysitting.
+    deps.out(`${label}: held by its blockers, waiting for the factory to start it`);
+    while (deps.now().getTime() < deadline) {
+      await deps.wait(pollMs);
+      if (latestRun(await deps.listRuns(), ticketRef)) {
+        return babysitTicket(
+          { ...input, perTicketMs: Math.max(0, deadline - deps.now().getTime()) },
+          ticketRef,
+        );
+      }
+    }
+    deps.out(`${label}: still held at the deadline`);
+    return { ticketRef, outcome: 'timed-out' };
   } else if (!run || STOPPED.has(run.status)) {
     // A Run that stopped is never retried by the factory: ask for a new one on the same branch.
     run = await deps.queueManualRun(ticketRef);
@@ -156,7 +178,7 @@ const babysitTicket = async (
 
   const runId = run.id;
   while (deps.now().getTime() < deadline) {
-    const current = latestRun(await deps.listRuns(), repoPath, ticketRef);
+    const current = latestRun(await deps.listRuns(), ticketRef);
     label = named(ticketRef, current ?? run);
     if (current && current.id !== runId && ACTIVE.has(current.status)) {
       // A follow-up Run (red checks, a review comment) took over: that is the one to wait for.
@@ -201,8 +223,8 @@ const babysitTicket = async (
 };
 
 /** The unfinished Tickets of a repository, minus the ones the tracker already calls finished. */
-const discover = async (repoPath: string, deps: BabysitDeps): Promise<string[]> => {
-  const candidates = unfinishedTickets(await deps.listRuns(), repoPath);
+const discover = async (repoPaths: string[], deps: BabysitDeps): Promise<string[]> => {
+  const candidates = unfinishedTickets(await deps.listRuns(), repoPaths);
   const { isTicketFinished } = deps;
   if (!isTicketFinished) return candidates;
   const kept: string[] = [];
@@ -219,13 +241,45 @@ const discover = async (repoPath: string, deps: BabysitDeps): Promise<string[]> 
 };
 
 /**
- * Babysits the given Tickets in order, stopping at the first one that needs the owner: the next
+ * Orders Tickets blockers first. Blockers outside the list are ignored (the stacking rules hold
+ * the Ticket until they are done); the given order breaks ties and a cycle keeps its given order.
+ */
+export const orderByBlockers = async (
+  tickets: string[],
+  blockersOf?: (ticketRef: string) => Promise<string[]>,
+): Promise<string[]> => {
+  if (!blockersOf) return tickets;
+  const inList = new Set(tickets);
+  const blockers = new Map<string, string[]>();
+  for (const t of tickets) {
+    const read = await blockersOf(t).catch(() => []);
+    blockers.set(
+      t,
+      read.filter((b) => inList.has(b) && b !== t),
+    );
+  }
+  const ordered: string[] = [];
+  const placed = new Set<string>();
+  while (ordered.length < tickets.length) {
+    const next =
+      tickets.find((t) => !placed.has(t) && blockers.get(t)?.every((b) => placed.has(b))) ??
+      tickets.find((t) => !placed.has(t));
+    if (next === undefined) break;
+    placed.add(next);
+    ordered.push(next);
+  }
+  return ordered;
+};
+
+/**
+ * Babysits the given Tickets, blockers first, stopping at the first one that needs the owner: the next
  * Ticket would be built on a base without this one's change, which is how a batch of dependent
  * Tickets fails together.
  */
 export const babysit = async (input: BabysitInput): Promise<BabysitSummary> => {
-  const { deps, repoPath } = input;
-  const tickets = input.tickets?.length ? input.tickets : await discover(repoPath, deps);
+  const { deps } = input;
+  const wanted = input.tickets?.length ? input.tickets : await discover(input.repoPaths, deps);
+  const tickets = await orderByBlockers([...new Set(wanted)], deps.blockersOf);
   if (tickets.length === 0) {
     deps.out('Nothing to babysit: every Ticket with a Run has merged.');
     return { outcome: 'merged', tickets: [] };

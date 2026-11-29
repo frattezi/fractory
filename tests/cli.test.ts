@@ -171,6 +171,30 @@ describe('fractory CLI', () => {
     });
   });
 
+  it('answer writes a schema-valid answer file for a needs-human Run and refuses others', async () => {
+    const { env, out, registry, root } = await setup();
+    await registry.write(
+      makeRun({
+        id: 'asked',
+        status: 'needs-human',
+        result: { outcome: 'needs-human', reason: 'ambiguous-spec', question: 'Which flag?' },
+      }),
+    );
+    await registry.write(makeRun({ id: 'busy', status: 'running' }));
+    const body = join(root, 'answer.md');
+    await writeFile(body, 'Use --force.\n');
+    expect(await main(['answer', 'asked', '--body-file', body], env)).toBe(0);
+    const written = JSON.parse(
+      await readFile(answerRequestPath(join(root, 'runs'), 'asked'), 'utf8'),
+    );
+    expect(written).toMatchObject({ version: ANSWER_REQUEST_VERSION, answer: 'Use --force.' });
+    expect(await main(['answer', 'busy', '--body-file', body], env)).not.toBe(0);
+    expect(await main(['answer', 'nope', '--body-file', body], env)).not.toBe(0);
+    await writeFile(body, '  \n');
+    expect(await main(['answer', 'asked', '--body-file', body], env)).not.toBe(0);
+    expect(out.length).toBeGreaterThan(0);
+  });
+
   it('status shows the host state from host.json, in text and JSON', async () => {
     const { env, out, root } = await setup();
     expect(await main(['status'], env)).toBe(0);
