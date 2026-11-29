@@ -135,6 +135,7 @@ const setup = async (options: Setup = {}) => {
   const statuses: TicketStatus[] = [];
   const source: TicketSource = {
     listReady: async () => [],
+    listAll: async () => [],
     get: async () => options.ticket ?? ticket(),
     setStatus: async (_ref, status) => {
       statuses.push(status);
@@ -582,6 +583,7 @@ describe('executeRun', () => {
     const t = await setup();
     t.deps.ticketSource = {
       listReady: async () => [],
+      listAll: async () => [],
       get: async () => ticket(),
       comment: async () => {},
       setStatus: async () => {

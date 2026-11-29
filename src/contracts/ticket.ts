@@ -30,6 +30,8 @@ export type Ticket = z.infer<typeof TicketSchema>;
 /** One implementation per tracker. Adapters validate tracker responses with TicketSchema. */
 export interface TicketSource {
   listReady(): Promise<Ticket[]>;
+  /** Every Ticket the source knows, whatever its status (the Tickets Snapshot). */
+  listAll(): Promise<Ticket[]>;
   get(ref: TicketRef): Promise<Ticket>;
   setStatus(ref: TicketRef, status: TicketStatus): Promise<void>;
   comment(ref: TicketRef, body: string): Promise<void>;

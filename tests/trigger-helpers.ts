@@ -60,6 +60,12 @@ export class FakeSource implements TicketSource {
   async listReady(): Promise<Ticket[]> {
     return [...this.tickets.values()].filter((t) => t.status === 'ready');
   }
+  /** When set, listAll fails with it. */
+  listAllError: Error | undefined;
+  async listAll(): Promise<Ticket[]> {
+    if (this.listAllError) throw this.listAllError;
+    return [...this.tickets.values()];
+  }
   async get(ref: TicketRef): Promise<Ticket> {
     this.gets.push(ref);
     if (this.missing.has(ref)) throw new TicketNotFoundError(ref);

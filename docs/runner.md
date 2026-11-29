@@ -115,3 +115,19 @@ gh-authenticated owner authored, or whose review was requested from the owner) a
 - Fractory Manager reads the file to draw its Pull Requests rail section; it never calls the forge.
 - A failed fetch keeps the previous file and is logged; an empty list is written only when the
   forge answered with no pull requests.
+
+## Tickets Snapshot
+
+Every tick records, for each managed repository, a **Tickets Snapshot**: every Ticket the
+repository's source knows (any status, so backlog and done count), with `ref`, `title`, `status`,
+`parent`, `blockedBy`, `url` and `updatedAt`.
+
+- File: `<FACTORY_HOME>/tickets/<owner>__<name>.json` (`jira__<projectKey>` for Jira), one per
+  repository, written atomically. `fractory status --json` names it as `ticketsSnapshot`.
+- Contract: `src/contracts/tickets-snapshot.ts` (versioned).
+- Written from the same read of the source that queues Ready Tickets: no extra tracker call.
+- `parent` is the ref the tracker gives even when that Ticket is outside the snapshot; a reader
+  shows such Tickets as ungrouped.
+- A failed read keeps the previous Tickets and sets `readFailure` (`at`, `message`); an empty list
+  is written only when the source answered with no Tickets. `updatedAt` is the last good read.
+- Fractory Manager reads the file; it never calls a tracker.

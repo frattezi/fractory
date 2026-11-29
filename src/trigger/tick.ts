@@ -30,6 +30,7 @@ import { listAnswerRequests, readAnswerRequest } from '../registry/answers.ts';
 import { AutomationStore } from '../registry/automations.ts';
 import { consumedCommentIds, pendingComments, readRunComments } from '../registry/comments.ts';
 import { readHostState, writeHostState } from '../registry/host-state.ts';
+import { recordTicketsSnapshot, ticketsSnapshotPath } from '../registry/tickets-snapshot.ts';
 import { writePullRequestSnapshot } from '../registry/pull-request-snapshot.ts';
 import type { RunRegistry } from '../registry/registry.ts';
 import { listRerunRequests } from '../registry/reruns.ts';
@@ -557,7 +558,24 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
     config: RepoConfig,
     source: TicketSource,
   ): Promise<void> => {
-    const ready = await source.listReady();
+    // One read serves the queue and the Tickets Snapshot: no extra tracker call.
+    const path = ticketsSnapshotPath(factory.hostStatePath, config.ticketSource);
+    let all: Awaited<ReturnType<TicketSource['listAll']>>;
+    try {
+      all = await source.listAll();
+    } catch (error) {
+      await recordTicketsSnapshot({
+        path,
+        repoPath,
+        now: deps.now(),
+        read: { error: message(error) },
+      }).catch((e) => fail(`tickets snapshot ${repoPath}`, e));
+      throw error;
+    }
+    await recordTicketsSnapshot({ path, repoPath, now: deps.now(), read: { tickets: all } }).catch(
+      (e) => fail(`tickets snapshot ${repoPath}`, e),
+    );
+    const ready = all.filter((t) => t.status === 'ready');
     const byRef = new Map(ready.map((t) => [t.ref, t]));
     const blockers = await readBlockers(ready, config, source, (ref, error) =>
       // A failed read proves nothing: the blocker is not known to be done, so it holds.
