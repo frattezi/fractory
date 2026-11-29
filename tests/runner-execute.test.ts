@@ -1046,18 +1046,40 @@ describe('executeRun: a stacked Run whose blocker landed while it worked', () =>
     expect(pushed(t.calls)).toEqual([]);
   });
 
-  it('a rebase that conflicts is aborted, the branch is pushed as it was and publishing fails', async () => {
-    const t = await stacked({
+  const publishConflict = (inProgress: boolean) =>
+    stacked({
       belowOnRemote: false,
       failOn: (file, args) =>
         file === 'git' && args.includes('rebase') && !args.includes('--abort'),
-      git: (args) =>
-        args.join(' ') === 'diff --name-only --diff-filter=U' ? 'src/a.ts\n' : undefined,
+      git: (args) => {
+        const key = args.join(' ');
+        if (key === 'diff --name-only --diff-filter=U') return 'src/a.ts\n';
+        if (key.startsWith('log --reverse --oneline')) return 'c0ffee Raise the height\n';
+        if (key.includes('REBASE_HEAD')) return inProgress ? 'c0ffee' : '';
+        return undefined;
+      },
     });
+
+  it('a rebase that conflicts at publish is left to the agent in a follow-up iteration, then published', async () => {
+    const t = await publishConflict(false);
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('done');
+    expect(t.agentRequests).toHaveLength(2);
+    expect(t.agentRequests[0]?.prompt).not.toContain('is in progress');
+    const prompt = t.agentRequests[1]?.prompt ?? '';
+    expect(prompt).toContain('A rebase onto `origin/main` is in progress');
+    expect(prompt).toContain('<conflicted-files>\nsrc/a.ts\n</conflicted-files>');
+    expect(prompt).toContain('<replayed-commits>\nc0ffee Raise the height\n</replayed-commits>');
+    expect(gitCalls(t)).not.toContain('rebase --abort');
+    expect(pushed(t.calls)).toHaveLength(1);
+    expect(prBase(t)).toBe('main');
+  });
+
+  it('a publish-time conflict the agent cannot finish is aborted, the branch pushed as it was, and the Run fails', async () => {
+    const t = await publishConflict(true);
     const record = await executeRun('run1', t.deps);
     expect(record.status).toBe('failed');
     const summary = record.result?.outcome === 'failed' ? record.result.summary : '';
-    expect(summary).toContain(`${BELOW} is no longer on origin`);
     expect(summary).toContain('conflicts in src/a.ts');
     expect(summary).toContain('fractory/1 was pushed as it was for the owner');
     expect(gitCalls(t)).toContain('rebase --abort');
@@ -1254,17 +1276,43 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     ]);
   });
 
-  it('a rebase that conflicts stops the Run naming the paths, before the agent and without publishing', async () => {
+  const startConflict = async (inProgress: boolean, stdout?: string) => {
     const t = await adopting({
       trigger: { kind: 'manual' },
+      ...(stdout === undefined ? {} : { stdout }),
       failOn: (file, args) =>
         file === 'git' && args.includes('rebase') && !args.includes('--abort'),
-      git: (args) =>
-        args.join(' ') === 'diff --name-only --diff-filter=U'
-          ? 'migrations/index.ts\nsrc/a.ts\n'
-          : undefined,
+      git: (args) => {
+        const key = args.join(' ');
+        if (key === 'diff --name-only --diff-filter=U') return 'migrations/index.ts\nsrc/a.ts\n';
+        if (key.startsWith('log --reverse --oneline')) return 'c0ffee Raise the height\n';
+        if (key.includes('REBASE_HEAD')) return inProgress ? 'c0ffee' : '';
+        return undefined;
+      },
     });
     await earlier(t);
+    return t;
+  };
+
+  it('a rebase that conflicts is left in progress and the agent is told, as data, what to resolve', async () => {
+    const t = await startConflict(false);
+    const record = await executeRun('run1', t.deps);
+
+    expect(record.status).toBe('done');
+    expect(t.agentRequests).toHaveLength(1);
+    const prompt = t.agentRequests[0]?.prompt ?? '';
+    expect(prompt).toContain('A rebase onto `origin/main` is in progress');
+    expect(prompt).toContain(
+      '<conflicted-files>\nmigrations/index.ts\nsrc/a.ts\n</conflicted-files>',
+    );
+    expect(prompt).toContain('<replayed-commits>\nc0ffee Raise the height\n</replayed-commits>');
+    expect(gitCalls(t)).not.toContain('rebase --abort');
+    expect(record.baseSha).toBe('main-tip-sha');
+    expect(pushed(t.calls)).toHaveLength(1);
+  });
+
+  it('a rebase the agent leaves unfinished is aborted and stops the Run without publishing', async () => {
+    const t = await startConflict(true);
     const record = await executeRun('run1', t.deps);
 
     expect(record.status).toBe('failed');
@@ -1274,10 +1322,19 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     );
     expect(summary).toContain('nothing was published');
     expect(gitCalls(t)).toContain('rebase --abort');
-    expect(t.agentRequests).toEqual([]);
     expect(pushed(t.calls)).toEqual([]);
-    expect(t.calls.some((c) => c.file === 'gh' && c.args[1] === 'create')).toBe(false);
     expect(t.statuses).toEqual([]);
+  });
+
+  it('a needs-human from the agent aborts the rebase and stops the Run for the owner', async () => {
+    const t = await startConflict(
+      true,
+      '<result>{"outcome":"needs-human","reason":"ambiguous-spec","question":"Which height?"}</result>',
+    );
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('needs-human');
+    expect(gitCalls(t)).toContain('rebase --abort');
+    expect(pushed(t.calls)).toEqual([]);
   });
 
   it('keeps the recorded base when the remote cannot be read', async () => {

@@ -33,6 +33,7 @@ import {
   BASE_AGENT_ENV,
   COMPLETION_SIGNAL,
   type FollowUp,
+  type RebaseInProgress,
   buildPrompt,
   formatReviewComment,
   parseRunResult,
@@ -88,12 +89,17 @@ const outboundText = (preferred: string, fallback: string, mode: RepoConfig['mod
 };
 
 /** The real worktree, except `run` also reports the agent session id of the latest iteration. */
-const trackSessions = (worktree: Worktree, onSession: (id: string) => void): Worktree =>
+const trackSessions = (
+  worktree: Worktree,
+  onSession: (id: string) => void,
+  onIterations: (count: number) => void,
+): Worktree =>
   new Proxy(worktree, {
     get(target, prop) {
       if (prop === 'run') {
         return async (options: Parameters<Worktree['run']>[0]) => {
           const result = await target.run(options);
+          onIterations(result.iterations.length);
           const id = [...result.iterations].reverse().find((i) => i.sessionId)?.sessionId;
           if (id) onSession(id);
           return result;
@@ -110,6 +116,28 @@ const ticketKey = (ref: string): string => ref.slice(ref.indexOf(':') + 1);
 interface PushTarget {
   remote: string;
   repo?: string;
+}
+
+/** A rebase that conflicted and was left in progress in the worktree, for the agent to finish. */
+interface LeftRebase {
+  rebase: RebaseInProgress;
+  /** What conflicted, for the owner: ends before the "the rebase was aborted" clause. */
+  summary: string;
+  detail: string;
+  tipSha: string;
+  /** The remote tip of the branch before the rebase, for the lease of the later push. */
+  lease?: string | undefined;
+}
+
+/** Thrown by `publish` when its rebase conflicted and was left in progress. */
+class RebaseConflict extends Error {
+  constructor(
+    readonly left: LeftRebase,
+    readonly baseRef: string,
+    readonly base: string,
+  ) {
+    super(left.summary);
+  }
 }
 
 class Executor {
@@ -135,6 +163,53 @@ class Executor {
 
   private async git(cwd: string, ...args: string[]): Promise<string> {
     return (await this.exec('git', args, { cwd })).stdout.trim();
+  }
+
+  /** Whether a rebase is stopped in the worktree: git keeps `REBASE_HEAD` while one is. */
+  private async rebaseInProgress(cwd: string): Promise<boolean> {
+    const head = await this.git(cwd, 'rev-parse', '--verify', '--quiet', 'REBASE_HEAD').catch(
+      () => '',
+    );
+    return head !== '';
+  }
+
+  private async abortRebase(record: RunRecord, cwd: string): Promise<void> {
+    await this.exec('git', ['rebase', '--abort'], { cwd }).catch(async (abortError) => {
+      await this.log(record, `could not abort the rebase: ${message(abortError)}`);
+    });
+  }
+
+  /**
+   * Run a rebase. One that conflicts is left in progress for the agent to finish, with the
+   * conflicted files and the commits being replayed; a failure with no conflict is aborted.
+   */
+  private async rebaseOrLeave(
+    record: RunRecord,
+    cwd: string,
+    identity: string[],
+    onto: string,
+    from: string | undefined,
+  ): Promise<{ rebase?: RebaseInProgress; files: string[]; detail: string } | undefined> {
+    const commits = (
+      await this.git(cwd, 'log', '--reverse', '--oneline', `${from ?? onto}..HEAD`).catch(() => '')
+    )
+      .split('\n')
+      .filter(Boolean);
+    try {
+      await this.exec('git', [...identity, 'rebase', ...(from ? ['--onto', onto, from] : [onto])], {
+        cwd,
+      });
+      return undefined;
+    } catch (error) {
+      const files = (await this.git(cwd, 'diff', '--name-only', '--diff-filter=U').catch(() => ''))
+        .split('\n')
+        .filter(Boolean);
+      if (files.length === 0) {
+        await this.abortRebase(record, cwd);
+        return { files, detail: message(error) };
+      }
+      return { rebase: { onto, conflictedFiles: files, commits }, files, detail: message(error) };
+    }
   }
 
   /** The comments this Run was queued for: those up to `newestId` no earlier Run consumed. */
@@ -402,8 +477,9 @@ class Executor {
    * queued: a stacked Run's blocker may have merged while it worked. A blocker that landed leaves
    * the repository's base branch as the Run's base, and only the Run's own commits (those after
    * the recorded `baseSha`) are rebased onto it, so a blocker merged as a squash is not brought
-   * back as different commits. A rebase that conflicts is aborted and the branch is pushed as it
-   * was, so the work reaches the remote, and publishing fails for the owner.
+   * back as different commits. A rebase that conflicts is left in progress and thrown as a
+   * `RebaseConflict`, for the agent to finish; if it cannot, it is aborted, the branch is pushed as
+   * it was and publishing fails for the owner.
    */
   private async settleBase(
     record: RunRecord,
@@ -448,36 +524,18 @@ class Executor {
     );
     const identity = await this.tipCommitter(worktree);
     await this.log(record, `rebasing ${branch} onto ${newRef} (${tipSha.slice(0, 8)})`);
-    try {
-      await this.exec(
-        'git',
-        [
-          ...identity,
-          'rebase',
-          ...(ownCommitsFrom ? ['--onto', newRef, ownCommitsFrom] : [newRef]),
-        ],
-        { cwd: worktree },
-      );
-    } catch (error) {
-      const conflicted = await this.git(worktree, 'diff', '--name-only', '--diff-filter=U').catch(
-        () => '',
-      );
-      await this.exec('git', ['rebase', '--abort'], { cwd: worktree }).catch(async (abortError) => {
-        await this.log(record, `could not abort the rebase: ${message(abortError)}`);
-      });
-      const files = conflicted.split('\n').filter(Boolean);
-      let left = `${branch} was pushed as it was for the owner`;
-      try {
-        await this.exec(
-          'git',
-          ['-c', `core.hooksPath=${hooksDir}`, 'push', '--set-upstream', remote, branch],
-          { cwd: worktree },
+    const conflict = await this.rebaseOrLeave(record, worktree, identity, newRef, ownCommitsFrom);
+    if (conflict) {
+      const summary = `${landed}, and rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) conflicts${conflict.files.length > 0 ? ` in ${conflict.files.join(', ')}` : ''}`;
+      if (!conflict.rebase) {
+        throw new Error(
+          `${summary}; the rebase was aborted and ${await this.pushAsItWas(record, worktree, hooksDir, target)}. ${conflict.detail}`,
         );
-      } catch (pushError) {
-        left = `${branch} could not be pushed (${message(pushError)}) and is left in ${worktree}`;
       }
-      throw new Error(
-        `${landed}, and rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) conflicts${files.length > 0 ? ` in ${files.join(', ')}` : ''}; the rebase was aborted and ${left}. ${message(error)}`,
+      throw new RebaseConflict(
+        { rebase: conflict.rebase, summary, detail: conflict.detail, tipSha, lease: pushedSha },
+        newRef,
+        base,
       );
     }
     const updated = await this.registry.update(record.id, { baseBranch: base, baseSha: tipSha });
@@ -488,6 +546,26 @@ class Executor {
       moved: true,
       ...(pushedSha === undefined ? {} : { lease: pushedSha }),
     };
+  }
+
+  /** Push the branch unchanged so its work reaches the remote; says where it was left. */
+  private async pushAsItWas(
+    record: RunRecord,
+    worktree: string,
+    hooksDir: string,
+    target: PushTarget,
+  ): Promise<string> {
+    const { branch } = record;
+    try {
+      await this.exec(
+        'git',
+        ['-c', `core.hooksPath=${hooksDir}`, 'push', '--set-upstream', target.remote, branch],
+        { cwd: worktree },
+      );
+      return `${branch} was pushed as it was for the owner`;
+    } catch (pushError) {
+      return `${branch} could not be pushed (${message(pushError)}) and is left in ${worktree}`;
+    }
   }
 
   /** The tip of the Run's branch when it already exists locally: an earlier Run left it behind. */
@@ -548,7 +626,8 @@ class Executor {
    * request carries only the Ticket's own commits. Those are the commits after the newest recorded
    * base tip still in the branch's history: commits below it are already on the base, even when it
    * landed as a squash. With no such tip the whole branch is replayed, and git drops what the base
-   * already has. A rebase that conflicts is aborted, leaving the branch as it was.
+   * already has. A rebase that conflicts is left in progress for the agent to finish; the caller
+   * aborts it, leaving the branch as it was, if the agent does not.
    */
   private async bringUpToDate(
     record: RunRecord,
@@ -558,8 +637,8 @@ class Executor {
     forkCandidates: readonly string[],
     remote: string,
   ): Promise<
-    | { record: RunRecord; lease?: string; conflict?: undefined }
-    | { conflict: string; record: RunRecord }
+    | { record: RunRecord; lease?: string; conflict?: undefined; left?: undefined }
+    | { conflict: string; record: RunRecord; left?: LeftRebase; lease?: undefined }
   > {
     const { branch } = record;
     const tipSha = await this.git(cwd, 'rev-parse', baseRef);
@@ -598,23 +677,15 @@ class Executor {
       record,
       `bringing ${branch} up to date: rebasing ${forkPoint ? `the commits after ${forkPoint.slice(0, 8)}` : 'it'} onto ${baseRef} (${tipSha.slice(0, 8)})`,
     );
-    try {
-      await this.exec(
-        'git',
-        [...identity, 'rebase', ...(forkPoint ? ['--onto', baseRef, forkPoint] : [baseRef])],
-        { cwd },
-      );
-    } catch (error) {
-      const conflicted = await this.git(cwd, 'diff', '--name-only', '--diff-filter=U').catch(
-        () => '',
-      );
-      await this.exec('git', ['rebase', '--abort'], { cwd }).catch(async (abortError) => {
-        await this.log(record, `could not abort the rebase: ${message(abortError)}`);
-      });
-      const files = conflicted.split('\n').filter(Boolean);
+    const failed = await this.rebaseOrLeave(record, cwd, identity, baseRef, forkPoint);
+    if (failed) {
+      const summary = `Bringing ${branch} up to date with ${base} (${tipSha.slice(0, 8)}) conflicts${failed.files.length > 0 ? ` in ${failed.files.join(', ')}` : ''}`;
       return {
         record,
-        conflict: `Bringing ${branch} up to date with ${base} (${tipSha.slice(0, 8)}) conflicts${files.length > 0 ? ` in ${files.join(', ')}` : ''}; the rebase was aborted, nothing was published and ${branch} is left as it was for the owner. ${message(error)}`,
+        conflict: `${summary}; the rebase was aborted, nothing was published and ${branch} is left as it was for the owner. ${failed.detail}`,
+        ...(failed.rebase && {
+          left: { rebase: failed.rebase, summary, detail: failed.detail, tipSha, lease: pushedSha },
+        }),
       };
     }
     const updated = await this.registry.update(record.id, { baseSha: tipSha });
@@ -633,6 +704,8 @@ class Executor {
     target: PushTarget,
     /** Remote tip of the branch before the Run rebased the branch it adopted. */
     adoptedLease?: string,
+    /** The base was already moved to the repository's base (a conflict the agent resolved). */
+    movedAlready = false,
   ): Promise<string> {
     const repoArgs = target.repo ? ['--repo', target.repo] : [];
     const settled = await this.settleBase(
@@ -643,7 +716,8 @@ class Executor {
       hooksDir,
       target,
     );
-    const { record, baseRef, base, moved } = settled;
+    const { record, baseRef, base } = settled;
+    const moved = settled.moved || movedAlready;
     const lease = settled.lease ?? adoptedLease;
     const ahead = Number(
       await this.git(worktree, 'rev-list', '--count', `${baseRef}..${record.branch}`),
@@ -998,6 +1072,7 @@ class Executor {
       baseRef,
     });
     let adoptedLease: string | undefined;
+    let startLeft: LeftRebase | undefined;
     if (adopted) {
       const updated = await this.bringUpToDate(
         record,
@@ -1010,14 +1085,16 @@ class Executor {
       record = await this.registry.update(updated.record.id, {
         worktreePath: worktree.worktreePath,
       });
-      if (updated.conflict !== undefined) {
+      if (updated.conflict !== undefined && !updated.left) {
         await this.log(record, updated.conflict);
         return this.finish(record.id, {
           status: 'failed',
           result: { outcome: 'failed', summary: updated.conflict },
         });
       }
-      adoptedLease = updated.lease;
+      // A conflict is left in progress for the agent; the Run stops for the owner only if it fails.
+      startLeft = updated.left;
+      adoptedLease = updated.lease ?? updated.left?.lease;
     }
     const { hooksDir } = await installPrePushHook({
       worktreePath: worktree.worktreePath,
@@ -1033,54 +1110,85 @@ class Executor {
 
     const usedAgents = new Set<string>();
     let sessionId: string | undefined;
-    const tracked = trackSessions(worktree, (id) => {
-      sessionId = id;
-    });
+    let iterationsUsed = 0;
+    const tracked = trackSessions(
+      worktree,
+      (id) => {
+        sessionId = id;
+      },
+      (count) => {
+        iterationsUsed += count;
+      },
+    );
     const stack =
       record.baseBranch !== undefined && record.baseBranch !== config.baseBranch
         ? { baseBranch: record.baseBranch, repoBaseBranch: config.baseBranch }
         : undefined;
-    let flowResult: unknown;
-    try {
-      flowResult = await flow({
-        ticket,
-        repoConfig: config,
-        followUp,
-        rules,
-        worktree: tracked,
-        sandbox: sandcastle.sandbox(config.sandboxImage, this.deps.cpus),
-        agents: this.agents(sandcastle, config, usedAgents),
-        logPath: record.logPath,
-        maxIterations: config.maxIterations,
-        completionSignal: COMPLETION_SIGNAL,
-        // A stacked Run's prompt says where it stands, whatever the flow passes.
-        buildPrompt: stack
-          ? (input) => buildPrompt({ ...input, stack: input.stack ?? stack })
-          : buildPrompt,
-        parseRunResult,
-      });
-    } catch (error) {
-      flowResult =
-        error instanceof MissingCredentialError
-          ? { outcome: 'needs-human', reason: 'needs-access', question: error.question }
-          : {
-              outcome: 'failed',
-              summary: `The flow "${config.flow}" failed: ${message(error)}`,
-            };
-    }
+    const runFlow = async (
+      rebase: RebaseInProgress | undefined,
+      maxIterations: number,
+    ): Promise<RunResult> => {
+      let flowResult: unknown;
+      try {
+        flowResult = await flow({
+          ticket,
+          repoConfig: config,
+          followUp,
+          rules,
+          worktree: tracked,
+          sandbox: sandcastle.sandbox(config.sandboxImage, this.deps.cpus),
+          agents: this.agents(sandcastle, config, usedAgents),
+          logPath: record.logPath,
+          maxIterations,
+          completionSignal: COMPLETION_SIGNAL,
+          // A stacked Run's prompt says where it stands, whatever the flow passes.
+          buildPrompt:
+            stack || rebase
+              ? (input) =>
+                  buildPrompt({
+                    ...input,
+                    stack: input.stack ?? stack,
+                    rebase: input.rebase ?? rebase,
+                  })
+              : buildPrompt,
+          parseRunResult,
+        });
+      } catch (error) {
+        flowResult =
+          error instanceof MissingCredentialError
+            ? { outcome: 'needs-human', reason: 'needs-access', question: error.question }
+            : {
+                outcome: 'failed',
+                summary: `The flow "${config.flow}" failed: ${message(error)}`,
+              };
+      }
+      const validated = RunResultSchema.safeParse(flowResult);
+      return validated.success
+        ? validated.data
+        : {
+            outcome: 'failed',
+            summary: `The flow "${config.flow}" returned an invalid result: ${validated.error.message}`,
+          };
+    };
+    let result = await runFlow(startLeft?.rebase, config.maxIterations);
     record = await this.registry.update(record.id, {
       ...(usedAgents.size > 0 ? { agents: [...usedAgents] } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
     });
-
-    const validated = RunResultSchema.safeParse(flowResult);
-    const result: RunResult = validated.success
-      ? validated.data
-      : {
-          outcome: 'failed',
-          summary: `The flow "${config.flow}" returned an invalid result: ${validated.error.message}`,
-        };
     await this.log(record, `flow result: ${result.outcome}`);
+
+    if (startLeft) {
+      if (result.outcome === 'done' && !(await this.rebaseInProgress(worktree.worktreePath))) {
+        record = await this.registry.update(record.id, { baseSha: startLeft.tipSha });
+      } else {
+        // Not finished: the branch is left as it was for the owner.
+        await this.abortRebase(record, worktree.worktreePath);
+        if (result.outcome === 'done') {
+          const summary = `${startLeft.summary}; the agent did not finish the rebase, so it was aborted, nothing was published and ${record.branch} is left as it was for the owner. ${startLeft.detail}`;
+          result = { outcome: 'failed', summary };
+        }
+      }
+    }
 
     if (result.outcome === 'needs-human') {
       if (config.mode === 'personal') {
@@ -1099,17 +1207,49 @@ class Executor {
     }
 
     try {
-      const prUrl = await this.publish(
-        record,
-        config,
-        ticket,
-        worktree.worktreePath,
-        baseRef,
-        hooksDir,
-        result.summary,
-        target,
-        adoptedLease,
-      );
+      const publish = (
+        rec: RunRecord,
+        ref: string,
+        lease: string | undefined,
+        moved?: boolean,
+      ): Promise<string> =>
+        this.publish(
+          rec,
+          config,
+          ticket,
+          worktree.worktreePath,
+          ref,
+          hooksDir,
+          result.summary,
+          target,
+          lease,
+          moved,
+        );
+      let prUrl: string;
+      try {
+        prUrl = await publish(record, baseRef, adoptedLease);
+      } catch (error) {
+        if (!(error instanceof RebaseConflict)) throw error;
+        // The base moved under the finished work: the agent resolves the conflict in a follow-up
+        // iteration, within what is left of the Run's budget.
+        const { left } = error;
+        await this.log(record, `${left.summary}; asking the agent to resolve it`);
+        const remaining = config.maxIterations - iterationsUsed;
+        const again = remaining > 0 ? await runFlow(left.rebase, remaining) : undefined;
+        if (again?.outcome === 'done' && !(await this.rebaseInProgress(worktree.worktreePath))) {
+          record = await this.registry.update(record.id, {
+            baseBranch: error.base,
+            baseSha: left.tipSha,
+          });
+          prUrl = await publish(record, error.baseRef, left.lease ?? adoptedLease, true);
+        } else {
+          await this.abortRebase(record, worktree.worktreePath);
+          const where = await this.pushAsItWas(record, worktree.worktreePath, hooksDir, target);
+          throw new Error(
+            `${left.summary}; the agent did not finish the rebase, so it was aborted and ${where}. ${left.detail}`,
+          );
+        }
+      }
       record = await this.registry.update(record.id, { prUrl });
       try {
         await source.setStatus(record.ticketRef, 'in_review');
