@@ -174,9 +174,32 @@ class Executor {
   }
 
   private async abortRebase(record: RunRecord, cwd: string): Promise<void> {
+    // `git rebase --abort` fails when none is in progress; there is then nothing to abort.
+    if (!(await this.rebaseInProgress(cwd))) return;
     await this.exec('git', ['rebase', '--abort'], { cwd }).catch(async (abortError) => {
       await this.log(record, `could not abort the rebase: ${message(abortError)}`);
     });
+  }
+
+  /**
+   * The agent finished a rebase in the sandbox: make the Run's branch carry its commits. Synced
+   * commits can leave the worktree on a detached HEAD while the branch still names the pre-rebase
+   * commit, which a later publish would replay.
+   */
+  private async adoptAgentRebase(record: RunRecord, cwd: string): Promise<void> {
+    try {
+      const head = await this.git(cwd, 'rev-parse', 'HEAD');
+      const branchTip = await this.git(cwd, 'rev-parse', '--verify', `refs/heads/${record.branch}`);
+      if (head && head !== branchTip) {
+        await this.exec('git', ['checkout', '-B', record.branch, head], { cwd });
+        await this.log(record, `${record.branch} now carries the agent's rebased commits`);
+      }
+    } catch (error) {
+      await this.log(
+        record,
+        `could not move ${record.branch} to the agent's commit: ${message(error)}`,
+      );
+    }
   }
 
   /**
@@ -1177,9 +1200,16 @@ class Executor {
     });
     await this.log(record, `flow result: ${result.outcome}`);
 
+    let movedByAgent = false;
     if (startLeft) {
       if (result.outcome === 'done' && !(await this.rebaseInProgress(worktree.worktreePath))) {
-        record = await this.registry.update(record.id, { baseSha: startLeft.tipSha });
+        await this.adoptAgentRebase(record, worktree.worktreePath);
+        // A rebase onto the repository's base ends the stack: publish must not replay it.
+        movedByAgent = startLeft.rebase.onto === `${target.remote}/${config.baseBranch}`;
+        record = await this.registry.update(record.id, {
+          baseSha: startLeft.tipSha,
+          ...(movedByAgent ? { baseBranch: config.baseBranch } : {}),
+        });
       } else {
         // Not finished: the branch is left as it was for the owner.
         await this.abortRebase(record, worktree.worktreePath);
@@ -1227,7 +1257,7 @@ class Executor {
         );
       let prUrl: string;
       try {
-        prUrl = await publish(record, baseRef, adoptedLease);
+        prUrl = await publish(record, baseRef, adoptedLease, movedByAgent || undefined);
       } catch (error) {
         if (!(error instanceof RebaseConflict)) throw error;
         // The base moved under the finished work: the agent resolves the conflict in a follow-up
@@ -1237,6 +1267,7 @@ class Executor {
         const remaining = config.maxIterations - iterationsUsed;
         const again = remaining > 0 ? await runFlow(left.rebase, remaining) : undefined;
         if (again?.outcome === 'done' && !(await this.rebaseInProgress(worktree.worktreePath))) {
+          await this.adoptAgentRebase(record, worktree.worktreePath);
           record = await this.registry.update(record.id, {
             baseBranch: error.base,
             baseSha: left.tipSha,
