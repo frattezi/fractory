@@ -75,6 +75,8 @@ export const RunRecordSchema = z.object({
   baseSha: z.string().min(1).optional(),
   /** Ticket Refs the Ticket was blocked by when the Run was queued; absent when none. Optional: still version 1. */
   blockedBy: z.array(TicketRefSchema).min(1).optional(),
+  /** The Ticket's title as the tracker has it, in full; absent for Automation Runs. Optional: still version 1. */
+  ticketTitle: z.string().optional(),
   worktreePath: z.string().optional(),
   prUrl: z.string().url().optional(),
   /** Agent conversation id captured by Sandcastle, for resume/fork. */

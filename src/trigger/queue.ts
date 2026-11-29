@@ -43,11 +43,14 @@ export const branchFor = (ref: TicketRef, title: string, mode: Mode): string => 
   throw lastError;
 };
 
-/** The Ticket's blockers as the tracker reports them now; a failed read proves nothing, so none. */
-export const readBlockedBy = async (
+/** The Ticket's blockers and title as the tracker reports them now; a failed read proves nothing, so none. */
+export const readTicketFacts = async (
   source: Pick<TicketSource, 'get'>,
   ref: TicketRef,
-): Promise<TicketRef[]> => (await source.get(ref).catch(() => undefined))?.blockedBy ?? [];
+): Promise<{ blockedBy: TicketRef[]; ticketTitle?: string }> => {
+  const ticket = await source.get(ref).catch(() => undefined);
+  return { blockedBy: ticket?.blockedBy ?? [], ...(ticket && { ticketTitle: ticket.title }) };
+};
 
 export interface QueueInput {
   ticketRef: TicketRef;
@@ -63,6 +66,8 @@ export interface QueueInput {
   flow?: string | undefined;
   /** The Ticket's blockers when queued; empty or absent records none. */
   blockedBy?: readonly TicketRef[] | undefined;
+  /** The Ticket's title as the tracker has it; absent for Automation Runs or an unread Ticket. */
+  ticketTitle?: string | undefined;
   /** Overrides the key derived from the Trigger (Re-runs need a deterministic manual key). */
   key?: string | undefined;
 }
@@ -96,6 +101,7 @@ export const queueRun = async (
     ...(input.baseBranch === undefined ? {} : { baseBranch: input.baseBranch }),
     ...(input.baseSha === undefined ? {} : { baseSha: input.baseSha }),
     ...(input.blockedBy?.length ? { blockedBy: [...input.blockedBy] } : {}),
+    ...(input.ticketTitle === undefined ? {} : { ticketTitle: input.ticketTitle }),
     ...(input.mode === undefined ? {} : { mode: input.mode }),
     ...(input.flow === undefined ? {} : { flow: input.flow }),
     logPath: join(deps.factory.logDir, `${id}.log`),
