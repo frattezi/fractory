@@ -390,3 +390,39 @@ describe('babysit and a pull request that cannot merge', () => {
     expect(asked).toEqual([]);
   });
 });
+
+describe('babysit names a Ticket by its title', () => {
+  const ref = 'github:me/app#1';
+
+  it('shows the title after the ref in lines and summary when the Run has one', async () => {
+    const run = merged({ ticketRef: ref, ticketTitle: 'A Run record carries its title' });
+    const { deps, lines } = harness({
+      states: [[makeRun({ ...run, status: 'running', prState: undefined })], [run]],
+    });
+    const summary = await babysit({
+      repoPath: REPO,
+      tickets: [ref],
+      pollMs: 1,
+      perTicketMs: 1_000,
+      deps,
+    });
+    expect(lines).toContain(`${ref} (A Run record carries its title): merged`);
+    expect(formatBabysitSummary(summary)).toContain(
+      `${ref} (A Run record carries its title): merged`,
+    );
+  });
+
+  it('prints the ref alone when the Run has no title', async () => {
+    const run = merged({ ticketRef: ref });
+    const { deps, lines } = harness({ states: [[run]] });
+    const summary = await babysit({
+      repoPath: REPO,
+      tickets: [ref],
+      pollMs: 1,
+      perTicketMs: 1_000,
+      deps,
+    });
+    expect(lines).toContain(`${ref}: already merged`);
+    expect(formatBabysitSummary(summary)).toContain(`  - ${ref}: merged`);
+  });
+});
