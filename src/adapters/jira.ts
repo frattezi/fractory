@@ -248,6 +248,16 @@ export const createJiraAdapter = (config: JiraConfig, options: AdapterOptions = 
       return SearchSchema.parse(data).issues.map(toTicket);
     },
 
+    async listAll() {
+      // Ceiling: the first 100 issues of the project; page the search if a project outgrows it.
+      const data = await request('POST', '/rest/api/3/search/jql', {
+        jql: `project = ${config.projectKey} ORDER BY created DESC`,
+        fields: FIELDS,
+        maxResults: 100,
+      });
+      return SearchSchema.parse(data).issues.map(toTicket);
+    },
+
     async get(ref) {
       const key = keyOf(ref);
       try {

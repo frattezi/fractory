@@ -157,6 +157,23 @@ export const createGithubAdapter = (config: GithubConfig, options: AdapterOption
       return parseJson(z.array(GhIssueSchema), stdout).map(toTicket);
     },
 
+    async listAll() {
+      // Ceiling: the 500 most recently created issues; page the list if a repo outgrows it.
+      const stdout = await gh([
+        'issue',
+        'list',
+        '--repo',
+        config.repo,
+        '--state',
+        'all',
+        '--limit',
+        '500',
+        '--json',
+        JSON_FIELDS,
+      ]);
+      return parseJson(z.array(GhIssueSchema), stdout).map(toTicket);
+    },
+
     async get(ref) {
       const number = numberOf(ref);
       try {

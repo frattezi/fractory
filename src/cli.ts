@@ -1,4 +1,5 @@
 #!/usr/bin/env -S npx tsx
+import { ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
@@ -696,7 +697,19 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
     });
     env.out(
       args.flags.json === true
-        ? JSON.stringify({ ...status, host: host ?? null }, null, 2)
+        ? JSON.stringify(
+            {
+              ...status,
+              host: host ?? null,
+              // Where the tick writes every Ticket's status, parent and blockers (read-only).
+              ...(status.managed &&
+                config && {
+                  ticketsSnapshot: ticketsSnapshotPath(factory.hostStatePath, config.ticketSource),
+                }),
+            },
+            null,
+            2,
+          )
         : `${formatStatus(status)}\n${formatHost(host, env.now())}`,
     );
   },
