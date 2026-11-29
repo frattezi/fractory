@@ -102,3 +102,16 @@ own model to `ctx.agents.claude(model)` / `ctx.agents.opencode(model)`.
 
 `tests/runner-*.test.ts` inject Sandcastle, `git`, `gh` and the `TicketSource`; no Docker or
 network. The `pre-push` script is exercised with a real `sh`.
+
+## Pull Request Snapshot
+
+Every tick records, for each managed Project whose ticket source is GitHub, a **Pull Request
+Snapshot**: what the forge said about the Project's Followed Pull Requests (open pull requests the
+gh-authenticated owner authored, or whose review was requested from the owner) at that moment.
+
+- File: `<FACTORY_HOME>/pull-requests/<owner>__<name>.json`, one per Project, written atomically.
+- Contract: `src/contracts/pull-request-snapshot.ts` (versioned). It carries `takenAt` and
+  `tickIntervalSeconds` so a reader can tell a stale snapshot.
+- Fractory Manager reads the file to draw its Pull Requests rail section; it never calls the forge.
+- A failed fetch keeps the previous file and is logged; an empty list is written only when the
+  forge answered with no pull requests.

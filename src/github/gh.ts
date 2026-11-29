@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { PullRequest } from '../contracts/pull-request-snapshot.ts';
 import { type Exec, defaultExec } from './exec.ts';
 
 const AuthorSchema = z.object({ login: z.string().nullish() }).nullish();
@@ -87,7 +88,76 @@ export interface Gh {
   mergeSquash(cwd: string, pr: string): Promise<void>;
   /** Login of the gh-authenticated user, i.e. the author of the factory's own comments. */
   currentUser(): Promise<string>;
+  /** Open pull requests of `repo` (`owner/name`) that `me` authored or was asked to review. */
+  listFollowedPullRequests(repo: string, me: string): Promise<PullRequest[]>;
 }
+
+const PR_FIELDS = `
+  url number title isDraft headRefName baseRefName mergeable reviewDecision
+  author { login }
+  reviewThreads(first: 100) { nodes { isResolved isOutdated } }
+  pending: reviews(states: PENDING, first: 1) { totalCount }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    __typename
+    ... on CheckRun { name status conclusion }
+    ... on StatusContext { context state }
+  } } } } } }`;
+
+const QUERY = `query($authored: String!, $requested: String!) {
+  authored: search(query: $authored, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
+  requested: search(query: $requested, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
+}`;
+
+const GqlPrSchema = z.object({
+  url: z.string(),
+  number: z.number().int(),
+  title: z.string(),
+  isDraft: z.boolean(),
+  headRefName: z.string(),
+  baseRefName: z.string(),
+  mergeable: z.string(),
+  reviewDecision: z.string().nullish(),
+  author: AuthorSchema,
+  reviewThreads: z.object({
+    nodes: z.array(z.object({ isResolved: z.boolean(), isOutdated: z.boolean() })),
+  }),
+  pending: z.object({ totalCount: z.number().int() }),
+  commits: z.object({
+    nodes: z.array(
+      z.object({
+        commit: z.object({
+          statusCheckRollup: z
+            .object({
+              contexts: z.object({
+                nodes: z.array(
+                  z.object({
+                    name: z.string().nullish(),
+                    context: z.string().nullish(),
+                    status: z.string().nullish(),
+                    conclusion: z.string().nullish(),
+                    state: z.string().nullish(),
+                  }),
+                ),
+              }),
+            })
+            .nullish(),
+        }),
+      }),
+    ),
+  }),
+});
+const FollowedResponseSchema = z.object({
+  data: z.object({
+    authored: z.object({ nodes: z.array(z.unknown()) }),
+    requested: z.object({ nodes: z.array(z.unknown()) }),
+  }),
+});
+
+const DECISIONS = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes-requested',
+  REVIEW_REQUIRED: 'review-required',
+} as const;
 
 export const createGh = (exec: Exec = defaultExec): Gh => ({
   async viewPr(cwd, pr) {
@@ -112,5 +182,64 @@ export const createGh = (exec: Exec = defaultExec): Gh => ({
     const login = stdout.trim();
     if (!login) throw new Error('gh api user returned no login');
     return login;
+  },
+  /**
+   * Ceiling: one search page (50 per list) and the first 100 review threads and 100 checks of each
+   * pull request. Upgrade path: paginate with `pageInfo`.
+   */
+  async listFollowedPullRequests(repo, me) {
+    const stdout = await exec('gh', [
+      'api',
+      'graphql',
+      '-f',
+      `query=${QUERY}`,
+      '-f',
+      `authored=repo:${repo} is:pr is:open author:${me}`,
+      '-f',
+      `requested=repo:${repo} is:pr is:open review-requested:${me}`,
+    ]);
+    const { data } = FollowedResponseSchema.parse(JSON.parse(stdout));
+    const parse = (nodes: unknown[]) =>
+      // Search nodes that are not pull requests come back as `{}`.
+      nodes
+        .filter((n) => Object.keys(n as object).length > 0)
+        .map((n) => GqlPrSchema.parse(n));
+    const requested = new Set(parse(data.requested.nodes).map((p) => p.url));
+    const byUrl = new Map<string, z.infer<typeof GqlPrSchema>>();
+    for (const p of [...parse(data.authored.nodes), ...parse(data.requested.nodes)]) {
+      byUrl.set(p.url, p);
+    }
+    return [...byUrl.values()].map((p): PullRequest => {
+      const checks = (p.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map(
+        (c) => ({ ...c, name: c.name ?? c.context ?? '' }),
+      );
+      const login = p.author?.login ?? undefined;
+      const decision = p.reviewDecision
+        ? DECISIONS[p.reviewDecision as keyof typeof DECISIONS]
+        : undefined;
+      return {
+        url: p.url,
+        number: p.number,
+        title: p.title,
+        ...(login !== undefined && { authorLogin: login }),
+        ownerIsAuthor: login === me,
+        reviewRequested: requested.has(p.url),
+        headBranch: p.headRefName,
+        baseBranch: p.baseRefName,
+        draft: p.isDraft,
+        mergeable:
+          p.mergeable === 'MERGEABLE'
+            ? 'mergeable'
+            : p.mergeable === 'CONFLICTING'
+              ? 'conflicting'
+              : 'unknown',
+        checks: summarizeChecks(checks),
+        failingChecks: checks.filter((c) => summarizeChecks([c]) === 'failing').map((c) => c.name),
+        ...(decision !== undefined && { reviewDecision: decision }),
+        unresolvedThreads: p.reviewThreads.nodes.filter((t) => !t.isResolved).length,
+        outdatedThreads: p.reviewThreads.nodes.filter((t) => t.isOutdated).length,
+        pendingDraftReview: p.pending.totalCount > 0,
+      };
+    });
   },
 });

@@ -1,7 +1,8 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AutomationRunRecord } from '../contracts/automation.ts';
 import type { FactoryConfig } from '../contracts/factory-config.ts';
 import { HOST_STATE_VERSION, type HostState } from '../contracts/host-state.ts';
+import { PULL_REQUEST_SNAPSHOT_VERSION } from '../contracts/pull-request-snapshot.ts';
 import type { Mode, RepoConfig } from '../contracts/repo-config.ts';
 import type { TicketSourceConfig } from '../contracts/repo-config.ts';
 import {
@@ -29,10 +30,12 @@ import { listAnswerRequests, readAnswerRequest } from '../registry/answers.ts';
 import { AutomationStore } from '../registry/automations.ts';
 import { consumedCommentIds, pendingComments, readRunComments } from '../registry/comments.ts';
 import { readHostState, writeHostState } from '../registry/host-state.ts';
+import { writePullRequestSnapshot } from '../registry/pull-request-snapshot.ts';
 import type { RunRegistry } from '../registry/registry.ts';
 import { listRerunRequests } from '../registry/reruns.ts';
 import { pruneAutomationRuns } from './automation-prune.ts';
 import { acceptAutomationRequests } from './automations.ts';
+import { TICK_INTERVAL_SECONDS } from './launchd.ts';
 import { type QueueInput, branchFor, queueRun, readTicketFacts } from './queue.ts';
 import { type Logger, type PidState, acquireLock } from './support.ts';
 
@@ -749,6 +752,33 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
     }
   };
 
+  /**
+   * One Pull Request Snapshot per GitHub Project. A failed fetch (or an unknown owner) keeps the
+   * previous file: an empty list would read as "no pull requests".
+   */
+  const recordPullRequestSnapshots = async (me: string | undefined): Promise<void> => {
+    if (!me) return;
+    for (const [repoPath, config] of repoConfigs) {
+      if (config.ticketSource.kind !== 'github') continue;
+      const repo = config.ticketSource.repo;
+      try {
+        const pullRequests = await deps.gh.listFollowedPullRequests(repo, me);
+        await writePullRequestSnapshot(
+          join(dirname(factory.hostStatePath), 'pull-requests', `${repo.replace('/', '__')}.json`),
+          {
+            version: PULL_REQUEST_SNAPSHOT_VERSION,
+            repo,
+            takenAt: deps.now().toISOString(),
+            tickIntervalSeconds: TICK_INTERVAL_SECONDS,
+            pullRequests,
+          },
+        );
+      } catch (error) {
+        fail(`pull request snapshot ${repoPath}`, error);
+      }
+    }
+  };
+
   try {
     let me: string | undefined;
     try {
@@ -776,6 +806,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
         fail(`repo ${repoPath}`, error);
       }
     }
+    await recordPullRequestSnapshots(me);
     await markDeadAutomations();
     // After Re-runs, before launches. Automation Runs live apart from the Run registry, so they
     // never set a Ticket status and never reach the pull-request path.

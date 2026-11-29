@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AutomationRunRecord } from '../src/contracts/automation.ts';
 import type { FactoryConfig } from '../src/contracts/factory-config.ts';
+import type { PullRequest } from '../src/contracts/pull-request-snapshot.ts';
 import type { RepoConfig } from '../src/contracts/repo-config.ts';
 import { RUN_RECORD_VERSION, type RunRecord, runKey } from '../src/contracts/run.ts';
 import {
@@ -97,6 +98,13 @@ export class FakeGh implements Gh {
   prs = new Map<string, PrView | Error>();
   merges: string[] = [];
   user: string | Error = 'factory-bot';
+  /** Followed pull requests by `owner/name`; a repo not here has none. */
+  followed = new Map<string, PullRequest[] | Error>();
+  async listFollowedPullRequests(repo: string): Promise<PullRequest[]> {
+    const found = this.followed.get(repo) ?? [];
+    if (found instanceof Error) throw found;
+    return found;
+  }
   async viewPr(_cwd: string, pr: string): Promise<PrView> {
     const found = this.prs.get(pr);
     if (!found) throw new Error(`no PR ${pr}`);
