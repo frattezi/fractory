@@ -23,6 +23,8 @@ export type BabysitOutcome =
 
 export interface BabysitTicketResult {
   ticketRef: string;
+  /** The Ticket's title from its Run record, when the Run has one. */
+  ticketTitle?: string;
   outcome: BabysitOutcome;
   runId?: string;
   /** The Run's summary or question when it stopped. */
@@ -115,6 +117,10 @@ const detailOf = (run: RunRecord): string | undefined => {
   return text.replace(/\s+/g, ' ').trim() || undefined;
 };
 
+/** The Ticket's ref, followed by its title in parentheses when the Run records one. */
+const named = (ticketRef: string, run: RunRecord | undefined): string =>
+  run?.ticketTitle ? `${ticketRef} (${run.ticketTitle})` : ticketRef;
+
 const short = (id: string): string => id.slice(0, 8);
 
 /**
@@ -129,57 +135,69 @@ const babysitTicket = async (
   const deadline = deps.now().getTime() + perTicketMs;
 
   let run = latestRun(await deps.listRuns(), repoPath, ticketRef);
+  let label = named(ticketRef, run);
+  const titled = (r: RunRecord | undefined) =>
+    r?.ticketTitle ? { ticketTitle: r.ticketTitle } : {};
   if (isSettled(run)) {
-    deps.out(`${ticketRef}: already merged`);
-    return { ticketRef, outcome: 'merged', ...(run && { runId: run.id }) };
+    deps.out(`${label}: already merged`);
+    return { ticketRef, ...titled(run), outcome: 'merged', ...(run && { runId: run.id }) };
   }
 
   if (run && ACTIVE.has(run.status)) {
-    deps.out(`${ticketRef}: adopting Run ${short(run.id)} (${run.status})`);
+    deps.out(`${label}: adopting Run ${short(run.id)} (${run.status})`);
   } else if (!run || STOPPED.has(run.status)) {
     // A Run that stopped is never retried by the factory: ask for a new one on the same branch.
     run = await deps.queueManualRun(ticketRef);
-    deps.out(`${ticketRef}: queued Run ${short(run.id)}`);
+    label = named(ticketRef, run);
+    deps.out(`${label}: queued Run ${short(run.id)}`);
   } else {
-    deps.out(`${ticketRef}: Run ${short(run.id)} is done, waiting for the merge`);
+    deps.out(`${label}: Run ${short(run.id)} is done, waiting for the merge`);
   }
 
   const runId = run.id;
   while (deps.now().getTime() < deadline) {
     const current = latestRun(await deps.listRuns(), repoPath, ticketRef);
+    label = named(ticketRef, current ?? run);
     if (current && current.id !== runId && ACTIVE.has(current.status)) {
       // A follow-up Run (red checks, a review comment) took over: that is the one to wait for.
-      deps.out(`${ticketRef}: ${current.trigger.kind} Run ${short(current.id)} took over`);
+      deps.out(`${label}: ${current.trigger.kind} Run ${short(current.id)} took over`);
       return babysitTicket(
         { ...input, perTicketMs: Math.max(0, deadline - deps.now().getTime()) },
         ticketRef,
       );
     }
     if (current && STOPPED.has(current.status)) {
-      deps.out(`${ticketRef}: Run ${short(current.id)} ${current.status}`);
+      deps.out(`${label}: Run ${short(current.id)} ${current.status}`);
       const detail = detailOf(current);
       return {
         ticketRef,
+        ...titled(current),
         outcome: 'stopped',
         runId: current.id,
         ...(detail !== undefined && { detail }),
       };
     }
     if (isSettled(current)) {
-      deps.out(`${ticketRef}: merged`);
-      return { ticketRef, outcome: 'merged', runId: current?.id ?? runId };
+      deps.out(`${label}: merged`);
+      return { ticketRef, ...titled(current), outcome: 'merged', runId: current?.id ?? runId };
     }
     if (current?.status === 'done' && current.prUrl && deps.prBlockedReason) {
       const reason = await deps.prBlockedReason(current).catch(() => undefined);
       if (reason !== undefined) {
-        deps.out(`${ticketRef}: ${reason}`);
-        return { ticketRef, outcome: 'stopped', runId: current.id, detail: reason };
+        deps.out(`${label}: ${reason}`);
+        return {
+          ticketRef,
+          ...titled(current),
+          outcome: 'stopped',
+          runId: current.id,
+          detail: reason,
+        };
       }
     }
     await deps.wait(pollMs);
   }
-  deps.out(`${ticketRef}: still unfinished at the deadline`);
-  return { ticketRef, outcome: 'timed-out', runId };
+  deps.out(`${label}: still unfinished at the deadline`);
+  return { ticketRef, ...titled(run), outcome: 'timed-out', runId };
 };
 
 /** The unfinished Tickets of a repository, minus the ones the tracker already calls finished. */
@@ -226,7 +244,9 @@ export const babysit = async (input: BabysitInput): Promise<BabysitSummary> => {
 
 export const formatBabysitSummary = (summary: BabysitSummary): string => {
   const lines = summary.tickets.map((t) => {
-    const parts = [`${t.ticketRef}: ${t.outcome}`];
+    const parts = [
+      `${t.ticketTitle ? `${t.ticketRef} (${t.ticketTitle})` : t.ticketRef}: ${t.outcome}`,
+    ];
     if (t.runId) parts.push(`Run ${short(t.runId)}`);
     if (t.detail) parts.push(t.detail);
     return `  - ${parts.join(' · ')}`;
