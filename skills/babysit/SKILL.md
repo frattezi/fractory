@@ -1,10 +1,14 @@
 ---
 name: babysit
-description: Watch a Fractory repository's unfinished work through to merged. Use when the owner asks to babysit changes, to chase Runs or pull requests until they land, or to pick up Tickets whose Run failed or stopped for a human. Drives one Ticket at a time with `fractory babysit`.
+description: Drive a whole feature, across repositories, to main and verify it. Watch a Fractory repository's unfinished work through to merged. Use when the owner asks to babysit changes, to chase Runs or pull requests until they land, or to pick up Tickets whose Run failed or stopped for a human. Drives one Ticket at a time with `fractory babysit`.
 license: MIT
 ---
 
-# Babysitting work to merged
+# Babysitting: driving a feature to main
+
+Babysitting drives a **feature** to main, not Runs: it follows every Ticket of the feature, in any
+managed repository, until each has merged; answers the questions it can settle; escalates the rest;
+and, once everything has merged, verifies the feature on the real product.
 
 The factory starts Runs; it does not chase them. A Run that failed or stopped for a human is never
 retried, and its Ticket is out of Ready, so nothing queues it again: the work sits there. A Ticket
@@ -17,8 +21,13 @@ Run to end, waits for the change to merge, and only then starts the next Ticket.
 ## Run the command, don't improvise the loop
 
 ```
-fractory babysit [repoPath] [--ticket <ref>]... [--poll <seconds>] [--timeout-min <minutes>]
+fractory babysit [repoPath|spec.md]... [--ticket <ref>]... [--poll <seconds>] [--timeout-min <minutes>]
 ```
+
+- A Spec path (`.md`): follows the Tickets that Spec mentions. Several repository paths and
+  `--ticket` refs from different repositories may be mixed; they are ordered blockers first.
+- A Ticket the stacking rules hold (a blocker has not finished) is never started by babysitting: it
+  waits for the factory to start it.
 
 - No `--ticket`: every unfinished Ticket in the repository, oldest Run first. Unfinished means its
   newest Run is queued, running, failed or needs-human, or is done with a pull request that has not
@@ -52,18 +61,29 @@ code with tests, and a hand-rolled version gets them wrong.
 It stops at the first Ticket that needs the owner, because the next Ticket would be built on a base
 without this one's change. The summary names the Ticket, the Run and its question or failure.
 
-- **needs-human**: show the question. Decide with the owner, then put the answer where the next Run
-  will see it — a manual Run's prompt carries the rules and the Ticket body, and nothing else, so a
-  tracker comment alone does not reach it. Then babysit again from that Ticket.
-- **failed**: read the Run's log (`fractory runs` gives its path) before re-running. A Run that
-  failed for a missing base, a host limit or a flake is worth another Run; one that failed on the
-  Ticket's own terms needs the Ticket fixed first.
+- **needs-human**: yours first. Read the question against the Spec, the Ticket, the Assumed
+  decisions and the code.
+  - If those settle it, write the answer to a file and run
+    `fractory answer <runId> --body-file <path>`. It writes `<runId>.answer.json` through the
+    registry contract (and refuses a Run that is not needs-human); never edit the registry. The next
+    tick starts a Run on the Ticket's branch with the answer. Then run `fractory babysit` again.
+  - If it is a decision only the owner can make, put it to the owner — as an Agent Surface when you
+    run in a Fractory Manager session — with the Run, the Ticket and your recommendation, and wait.
+- **failed**: read the Run's log (`fractory runs` gives its path). A flake, a missing base or a host
+  limit gets a re-run without asking (`fractory run <ticketRef>`, then babysit again). A failure on
+  the Ticket's own terms goes to the owner with your diagnosis.
 - **a pull request that cannot merge**: a Run whose change conflicts with the base branch, or whose
   pull request was closed, stops babysitting at once. No Trigger starts a Run for a conflict, so
   nothing will fix it on its own, and the branch is hands-off: the owner rebases it, or closes the
   pull request and lets a new Run rebuild the Ticket.
 - **timed out**: check `fractory status` for a Held queue or a stuck tick before assuming the Ticket
   is at fault.
+
+## When everything has merged
+
+Rebuild whatever each repository's `rebuild` names (`fractory rebuild [repoPath...]`), then verify
+the feature on the real product against its Spec's acceptance evidence. Do not report done before
+that. Report the result, and open a Ticket for anything that does not hold.
 
 ## Rules that still apply
 

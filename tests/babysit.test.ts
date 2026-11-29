@@ -3,6 +3,7 @@ import {
   type BabysitDeps,
   babysit,
   formatBabysitSummary,
+  orderByBlockers,
   unfinishedTickets,
 } from '../src/babysit/babysit.ts';
 import type { RunRecord } from '../src/contracts/run.ts';
@@ -104,7 +105,7 @@ describe('unfinishedTickets', () => {
 describe('babysit', () => {
   it('reports nothing to do when every Ticket with a Run has merged', async () => {
     const { deps, lines } = harness({ states: [[merged()]] });
-    const summary = await babysit({ repoPath: REPO, pollMs: 1, perTicketMs: 10, deps });
+    const summary = await babysit({ repoPaths: [REPO], pollMs: 1, perTicketMs: 10, deps });
     expect(summary).toEqual({ outcome: 'merged', tickets: [] });
     expect(lines[0]).toMatch(/Nothing to babysit/);
   });
@@ -117,7 +118,7 @@ describe('babysit', () => {
       queued,
     });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -135,7 +136,7 @@ describe('babysit', () => {
       states: [[active], [{ ...active, status: 'running' }], [merged({ id: 'a' })]],
     });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -155,7 +156,7 @@ describe('babysit', () => {
     });
     const { deps, lines, queuedFor } = harness({ states: [[done], [merged({ id: 'd' })]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -175,7 +176,7 @@ describe('babysit', () => {
     });
     const { deps } = harness({ states: [[queued], [stopped]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -197,7 +198,7 @@ describe('babysit', () => {
       queued: makeRun({ id: 'q2', ticketRef: 'github:me/app#1', status: 'queued' }),
     });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1', 'github:me/app#2'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -220,7 +221,7 @@ describe('babysit', () => {
       states: [[first], [first, followUp], [first, merged({ id: 'two' })]],
     });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -234,7 +235,7 @@ describe('babysit', () => {
     const queued = makeRun({ id: 'q', status: 'queued' });
     const { deps } = harness({ states: [[queued]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 10,
       perTicketMs: 25,
@@ -258,7 +259,7 @@ describe('babysit', () => {
       queued: twoQueued,
     });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1', 'github:me/app#2'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -284,7 +285,7 @@ describe('babysit discovery', () => {
       queued: makeRun({ id: 'q', ticketRef: 'github:me/app#2', status: 'needs-human' }),
     });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       pollMs: 1,
       perTicketMs: 5,
       deps: { ...deps, isTicketFinished: async (ref) => ref === 'github:me/app#1' },
@@ -298,7 +299,7 @@ describe('babysit discovery', () => {
     const live = makeRun({ id: 'y', ticketRef: 'github:me/app#2', status: 'running' });
     const { deps } = harness({ states: [[live]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       pollMs: 1,
       perTicketMs: 1,
       deps: {
@@ -315,7 +316,7 @@ describe('babysit discovery', () => {
     const run = makeRun({ id: 'z', ticketRef: 'github:me/app#1', status: 'running' });
     const { deps, lines } = harness({ states: [[run]] });
     await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1,
@@ -338,7 +339,7 @@ describe('babysit and a pull request that cannot merge', () => {
   it('stops on a conflicting pull request instead of waiting out the deadline', async () => {
     const { deps, lines } = harness({ states: [[openPr()]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -355,7 +356,7 @@ describe('babysit and a pull request that cannot merge', () => {
   it('keeps waiting when the pull request read fails, since a failed read proves nothing', async () => {
     const { deps } = harness({ states: [[openPr()], [openPr()], [merged({ id: 'd' })]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -374,7 +375,7 @@ describe('babysit and a pull request that cannot merge', () => {
     const queued = makeRun({ id: 'q', status: 'queued' });
     const { deps } = harness({ states: [[queued], [queued], [merged({ id: 'q' })]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: ['github:me/app#1'],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -400,7 +401,7 @@ describe('babysit names a Ticket by its title', () => {
       states: [[makeRun({ ...run, status: 'running', prState: undefined })], [run]],
     });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: [ref],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -416,7 +417,7 @@ describe('babysit names a Ticket by its title', () => {
     const run = merged({ ticketRef: ref });
     const { deps, lines } = harness({ states: [[run]] });
     const summary = await babysit({
-      repoPath: REPO,
+      repoPaths: [REPO],
       tickets: [ref],
       pollMs: 1,
       perTicketMs: 1_000,
@@ -424,5 +425,77 @@ describe('babysit names a Ticket by its title', () => {
     });
     expect(lines).toContain(`${ref}: already merged`);
     expect(formatBabysitSummary(summary)).toContain(`  - ${ref}: merged`);
+  });
+});
+
+describe('babysit across repositories', () => {
+  const A = 'github:me/app#1';
+  const B = 'github:me/other#1';
+
+  it('orders Tickets of several repositories blockers first', async () => {
+    const blocks: Record<string, string[]> = { [A]: [B], [B]: [] };
+    expect(await orderByBlockers([A, B], async (t) => blocks[t] ?? [])).toEqual([B, A]);
+    // a cycle keeps the given order instead of looping forever
+    expect(await orderByBlockers([A, B], async (t) => (t === A ? [B] : [A]))).toEqual([A, B]);
+    // a blocker whose read fails proves nothing: the given order stands
+    expect(
+      await orderByBlockers([A, B], async () => {
+        throw new Error('down');
+      }),
+    ).toEqual([A, B]);
+  });
+
+  it('follows Tickets from two repositories to merged, blocker first', async () => {
+    const { deps, lines } = harness({
+      states: [
+        [
+          merged({ id: 'a', ticketRef: A, repoPath: REPO }),
+          merged({ id: 'b', ticketRef: B, repoPath: '/repo/other' }),
+        ],
+      ],
+    });
+    deps.blockersOf = async (t) => (t === A ? [B] : []);
+    const summary = await babysit({
+      repoPaths: [],
+      tickets: [A, B],
+      pollMs: 1,
+      perTicketMs: 10,
+      deps,
+    });
+    expect(summary.tickets.map((t) => t.ticketRef)).toEqual([B, A]);
+    expect(summary.outcome).toBe('merged');
+    expect(lines).toContain(`${B}: already merged`);
+  });
+
+  it('discovers unfinished Tickets in every given repository', () => {
+    const runs = [
+      makeRun({ id: 'a', ticketRef: A, repoPath: REPO, status: 'failed' }),
+      makeRun({ id: 'b', ticketRef: B, repoPath: '/repo/other', status: 'running' }),
+    ];
+    expect(unfinishedTickets(runs, [REPO, '/repo/other']).sort()).toEqual([B, A].sort());
+  });
+
+  it('never starts a held Ticket: it waits for the factory to start its Run', async () => {
+    const started = makeRun({ id: 'h', ticketRef: A, status: 'queued' });
+    const { deps, lines, queuedFor } = harness({
+      states: [
+        [],
+        [],
+        [started],
+        [{ ...started, status: 'running' }],
+        [merged({ id: 'h', ticketRef: A })],
+      ],
+    });
+    deps.isHeld = async () => true;
+    const summary = await babysit({
+      repoPaths: [],
+      tickets: [A],
+      pollMs: 1,
+      perTicketMs: 1_000,
+      deps,
+    });
+    expect(queuedFor).toEqual([]);
+    expect(summary.outcome).toBe('merged');
+    expect(lines[1]).toMatch(/held by its blockers/);
   });
 });

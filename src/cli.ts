@@ -1,7 +1,7 @@
 #!/usr/bin/env -S npx tsx
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, readFile, realpath, stat } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { cpus, homedir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,7 +27,12 @@ import {
   type TicketSourceConfig,
   requiresTicketGate,
 } from './contracts/repo-config.ts';
-import type { RunRecord } from './contracts/run.ts';
+import {
+  ANSWER_REQUEST_VERSION,
+  AnswerRequestSchema,
+  type RunRecord,
+  answerRequestPath,
+} from './contracts/run.ts';
 import { type TicketRef, TicketRefSchema, type TicketSource } from './contracts/ticket.ts';
 import { doctor, renderFindings } from './doctor/doctor.ts';
 import { createBranchTip } from './github/branch.ts';
@@ -186,7 +191,8 @@ const HELP = `Usage: fractory <command>
   status [repoPath] [--json]
   limits [--json]
   limits set <key>=<value>... [--json]
-  babysit [repoPath] [--ticket <ref>]... [--poll <seconds>] [--timeout-min <minutes>]
+  babysit [repoPath|spec.md]... [--ticket <ref>]... [--poll <seconds>] [--timeout-min <minutes>]
+  answer <runId> --body-file <path>
   config show [repoPath]
   rebuild [repoPath...]
   doctor [repoPath...] [--json]
@@ -201,6 +207,11 @@ const HELP = `Usage: fractory <command>
 
 const loadFactory = (env: CliEnv): Promise<FactoryConfig> =>
   loadFactoryConfig(env.factoryConfigPath);
+
+/** The distinct Ticket refs a text mentions, in order of appearance. */
+const ticketRefsIn = (text: string): string[] => [
+  ...new Set(text.match(/github:[\w.-]+\/[\w.-]+#\d+|jira:[A-Z][A-Z0-9]+-\d+/g) ?? []),
+];
 
 const formatTable = (rows: string[][]): string => {
   const widths =
@@ -335,7 +346,19 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
     if (runs.length === 0) return env.out('No Runs.');
     env.out(
       formatTable([
-        ['ID', 'STATUS', 'MODE', 'FLOW', 'AGENTS', 'TICKET', 'TITLE', 'TRIGGER', 'BRANCH', 'PR', 'UPDATED'],
+        [
+          'ID',
+          'STATUS',
+          'MODE',
+          'FLOW',
+          'AGENTS',
+          'TICKET',
+          'TITLE',
+          'TRIGGER',
+          'BRANCH',
+          'PR',
+          'UPDATED',
+        ],
         ...runs.map((r) => [
           r.id,
           r.status,
@@ -415,14 +438,28 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
    */
   async babysit(args, env) {
     const factory = await loadFactory(env);
-    const repoPath = resolve(env.cwd, args.positionals[0] ?? '.');
     const registry = new RunRegistry(factory.registryDir);
-    const tickets = ((args.flags.ticket as string[] | string | undefined) ?? []) as
-      | string[]
-      | string;
+    const named = [(args.flags.ticket as string[] | string | undefined) ?? []].flat();
+    // A positional ending in `.md` is a Spec: its Tickets are the refs it mentions.
+    const specs = args.positionals.filter((p) => p.endsWith('.md'));
+    const specRefs = (
+      await Promise.all(
+        specs.map(async (p) => ticketRefsIn(await readFile(resolve(env.cwd, p), 'utf8'))),
+      )
+    ).flat();
+    const tickets = [...named, ...specRefs].map((t) => TicketRefSchema.parse(t));
+    const repoArgs = args.positionals.filter((p) => !p.endsWith('.md'));
+    const repoPaths = (repoArgs.length > 0 || tickets.length > 0 ? repoArgs : ['.']).map((p) =>
+      resolve(env.cwd, p),
+    );
+    const ticketSourceOf = async (ref: string) => {
+      const parsed = TicketRefSchema.parse(ref);
+      const { config } = await findRepoForTicket(env, factory, parsed);
+      return { parsed, source: env.createTicketSource(config.ticketSource, config.mode) };
+    };
     const summary = await babysit({
-      repoPath,
-      tickets: (Array.isArray(tickets) ? tickets : [tickets]).map((t) => TicketRefSchema.parse(t)),
+      repoPaths,
+      tickets,
       pollMs: Number(args.flags.poll ?? 30) * 1_000,
       perTicketMs: Number(args.flags['timeout-min'] ?? 120) * 60_000,
       deps: {
@@ -441,15 +478,51 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
           return undefined;
         },
         isTicketFinished: async (ref) => {
-          const parsed = TicketRefSchema.parse(ref);
-          const { config } = await findRepoForTicket(env, factory, parsed);
-          const source = env.createTicketSource(config.ticketSource, config.mode);
+          const { parsed, source } = await ticketSourceOf(ref);
           return (await source.get(parsed)).status === 'done';
+        },
+        blockersOf: async (ref) => {
+          const { parsed, source } = await ticketSourceOf(ref);
+          return (await source.get(parsed)).blockedBy;
+        },
+        isHeld: async (ref) => {
+          const { parsed, source } = await ticketSourceOf(ref);
+          for (const blocker of (await source.get(parsed)).blockedBy) {
+            const owner = await ticketSourceOf(blocker);
+            if ((await owner.source.get(owner.parsed)).status !== 'done') return true;
+          }
+          return false;
         },
       },
     });
     env.out(formatBabysitSummary(summary));
     if (summary.outcome !== 'merged') throw new Error(`babysitting ${summary.outcome}`);
+  },
+
+  /**
+   * Writes the answer to a needs-human Run's question as `<runId>.answer.json`, the file the tick
+   * turns into an answer Run. Agents answer through this, never by editing the registry.
+   */
+  async answer(args, env) {
+    const runId = args.positionals[0];
+    const bodyFile = flag(args, 'body-file');
+    if (!runId || !bodyFile) throw new Error('Usage: fractory answer <runId> --body-file <path>');
+    const factory = await loadFactory(env);
+    const run = await new RunRegistry(factory.registryDir).get(runId);
+    if (!run) throw new Error(`No Run ${runId}`);
+    if (run.status !== 'needs-human') {
+      throw new Error(`Run ${runId} is ${run.status}, not needs-human: nothing to answer`);
+    }
+    const request = AnswerRequestSchema.parse({
+      version: ANSWER_REQUEST_VERSION,
+      answeredAt: env.now().toISOString(),
+      answer: (await readFile(resolve(env.cwd, bodyFile), 'utf8')).trim(),
+    });
+    const target = answerRequestPath(factory.registryDir, runId);
+    await mkdir(factory.registryDir, { recursive: true });
+    await writeFile(`${target}.tmp`, `${JSON.stringify(request, null, 2)}\n`);
+    await rename(`${target}.tmp`, target);
+    env.out(`Answered Run ${runId}; the next tick starts a Run on ${run.branch} with it.`);
   },
 
   async 'run-exec'(args, env) {
