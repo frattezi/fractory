@@ -317,12 +317,13 @@ describe('fractory CLI', () => {
     const { env, out, registry } = await setup();
     await main(['run', 'github:me/app#5'], env);
     const [run] = await registry.list();
-    await registry.write({ ...run!, ticketTitle: 'x'.repeat(50) });
+    if (!run) throw new Error('no Run recorded');
+    await registry.write({ ...run, ticketTitle: 'x'.repeat(50) });
     out.length = 0;
     await main(['runs'], env);
     expect(out[0]).toContain(`${'x'.repeat(39)}…`);
     expect(out[0]).not.toContain('x'.repeat(40));
-    const { ticketTitle: _, ...bare } = run!;
+    const { ticketTitle: _, ...bare } = run;
     await registry.write(bare);
     out.length = 0;
     await main(['runs'], env);

@@ -19,8 +19,8 @@ import { type Gh, feedbackItems, summarizeChecks } from '../github/gh.ts';
 import {
   byTicketOrder,
   describeHold,
-  ownsRef,
   ownerMustFix,
+  ownsRef,
   readBlockers,
   resolveDependencies,
 } from '../policy/dependencies.ts';
@@ -31,10 +31,10 @@ import { listAnswerRequests, readAnswerRequest } from '../registry/answers.ts';
 import { AutomationStore } from '../registry/automations.ts';
 import { consumedCommentIds, pendingComments, readRunComments } from '../registry/comments.ts';
 import { readHostState, writeHostState } from '../registry/host-state.ts';
-import { recordTicketsSnapshot, ticketsSnapshotPath } from '../registry/tickets-snapshot.ts';
 import { writePullRequestSnapshot } from '../registry/pull-request-snapshot.ts';
 import type { RunRegistry } from '../registry/registry.ts';
 import { listRerunRequests } from '../registry/reruns.ts';
+import { recordTicketsSnapshot, ticketsSnapshotPath } from '../registry/tickets-snapshot.ts';
 import { pruneAutomationRuns } from './automation-prune.ts';
 import { acceptAutomationRequests } from './automations.ts';
 import { TICK_INTERVAL_SECONDS } from './launchd.ts';
@@ -563,7 +563,12 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
         .map(async (other) => {
           try {
             const c = await deps.loadRepoConfig(other);
-            return [{ ticketSource: c.ticketSource, source: deps.createTicketSource(c.ticketSource, c.mode) }];
+            return [
+              {
+                ticketSource: c.ticketSource,
+                source: deps.createTicketSource(c.ticketSource, c.mode),
+              },
+            ];
           } catch (error) {
             log.warn(`could not load ${other} to read its Tickets: ${message(error)}`);
             return [];

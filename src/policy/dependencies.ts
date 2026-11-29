@@ -388,8 +388,9 @@ export const readBlockers = async (
     for (const ref of frontier.slice(0, MAX_BLOCKER_READS - lookups.size)) {
       await read(ref, source);
     }
-    const found = [...lookups]
-      .flatMap(([ref, l]) => (l.kind === 'found' && ownsRef(config.ticketSource, ref) ? [l.ticket] : []));
+    const found = [...lookups].flatMap(([ref, l]) =>
+      l.kind === 'found' && ownsRef(config.ticketSource, ref) ? [l.ticket] : [],
+    );
     frontier = blockersToRead(found, config, new Set([...readyRefs, ...lookups.keys()]));
   }
   return lookups;

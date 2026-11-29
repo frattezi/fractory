@@ -73,7 +73,8 @@ describe('ticket-ready Trigger', () => {
     const h = await makeHarness();
     h.source.tickets.set('github:me/app#1', makeTicket(1));
     await tick(h.deps);
-    const { ticketTitle: _, ...older } = { ...(await h.registry.list())[0]!, ticketTitle: '' };
+    const [first] = await h.registry.list();
+    const { ticketTitle: _, ...older } = { ...first, ticketTitle: '' };
     expect(RunRecordSchema.safeParse(older).success).toBe(true);
   });
 
@@ -444,25 +445,29 @@ describe('blockers hold a Ready Ticket', () => {
     expect(h.launched).toHaveLength(1);
   });
 
-  it('holds on a blocker in another repository without reading it, even a configured one', async () => {
+  it('reads a blocker in a managed repository and holds while it is not done; one in an unmanaged repository holds unread', async () => {
     const h = await makeHarness({ repos: ['/repo/app', '/repo/lib'] });
     const lib: RepoConfig = { ...personalRepo, ticketSource: { kind: 'github', repo: 'me/lib' } };
     h.configs.set('/repo/lib', lib);
-    const libSource = new FakeSource([{ ...makeTicket(9, 'done'), ref: 'github:me/lib#9' }]);
+    const libSource = new FakeSource([
+      { ...makeTicket(9, 'in_progress'), ref: 'github:me/lib#9' },
+      { ...makeTicket(8, 'done'), ref: 'github:me/lib#8' },
+    ]);
     h.deps.createTicketSource = (config) =>
       config.kind === 'github' && config.repo === 'me/lib' ? libSource : h.source;
-    h.source.tickets.set('github:me/app#5', blocked(5, 'me/lib#9', 'XYZ-3'));
+    h.source.tickets.set('github:me/app#5', blocked(5, 'me/lib#9', 'me/lib#8', 'XYZ-3'));
     h.source.tickets.set('github:me/app#6', makeTicket(6));
     const summary = await tick(h.deps);
     expect(summary.errors).toBe(0);
     expect(summary.heldTickets[0]?.holds).toEqual([
-      { blocker: 'github:me/lib#9', reason: 'in another repository' },
-      { blocker: 'jira:XYZ-3', reason: 'in another repository' },
+      {
+        blocker: 'github:me/lib#9',
+        reason: 'not done: in progress, no Run yet',
+      },
+      { blocker: 'jira:XYZ-3', reason: 'in a repository the factory does not manage' },
     ]);
-    expect([...h.source.gets, ...libSource.gets]).toEqual([]);
-    expect(h.log.lines).toContain(
-      'WARN holding github:me/app#5: waiting on github:me/lib#9 (in another repository), jira:XYZ-3 (in another repository)',
-    );
+    expect(libSource.gets.length).toBeGreaterThan(0);
+    expect(h.source.gets).not.toContain('jira:XYZ-3');
     expect((await h.registry.list()).map((r) => r.ticketRef)).toEqual(['github:me/app#6']);
   });
 
