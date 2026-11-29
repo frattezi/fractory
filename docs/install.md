@@ -15,8 +15,9 @@ pnpm fractory install --target <dir>   # another skills directory
 
 `install` overwrites only the skill directories it owns, marked by a `.fractory-owned` file. A
 same-named directory without the marker is skipped and reported, and every other skill is left
-alone. Re-run it after pulling to update. Start a new Claude Code session to pick the skills up:
-`grill-with-docs`, `to-spec`, `to-tickets`, `research`, `handoff`.
+alone. Re-run it after pulling to update, and start a new Claude Code session to pick the skills
+up. Every directory under [`skills/`](../skills) is installed; `install` prints the names it wrote
+and the ones it skipped.
 
 ## 2. Register a repository
 

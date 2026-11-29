@@ -1,0 +1,119 @@
+---
+name: consolidate-design
+description: Fold a shipped feature's design page back into the project's main design — the canvas's agreed views, the design system, and the repository's design doc — then retire the page. Use after a feature that changed the interface is merged and the product rebuilt, or when asked to consolidate, merge or tidy up feature designs.
+license: MIT
+---
+
+# Consolidate design
+
+`grill-with-docs` draws every interface change on **its own page** of the project's design canvas,
+named `<feature>-v<version>`, and never touches the agreed views. That keeps a proposal from being
+mistaken for the product — and it means the main design falls behind the moment a feature ships.
+
+This skill closes that loop: it takes a shipped feature's page and folds its change into the
+**main design representation** — the canvas's main page, the design system, and the repository's
+design doc — so the three keep describing the product as it now is.
+
+The rule that governs everything here, the same one `design-setup` runs on: **the code is the source
+of truth.** A proposal is what the feature was *meant* to look like. The main views say what it
+*does* look like, so every frame you write here is drawn from the built product, never copied from
+the proposal.
+
+## The gate: merged, built, rebuilt
+
+A proposal and a shipped feature differ, often in small ways that only show when it runs. So
+consolidation does not start until all three are true:
+
+1. **Merged.** The feature's pull request is merged into the repository's base branch, and the local
+   checkout has it (`git fetch`, then `git rev-list --count HEAD..origin/<base>` is 0 on the base
+   branch, or the merge commit is in `HEAD`'s history).
+2. **Built.** The change is in a binary or a running build you can drive — for a project installed
+   from a build, that means `fractory rebuild` has run since the merge.
+3. **Capturable.** You can reach the feature's states yourself, the way `design-setup` describes:
+   drive the TUI on a throwaway `HOME` and its own socket, drive the browser, run the subcommand.
+
+Any of the three missing: **stop and say which one**, and do not consolidate. Never redraw the main
+views from the proposal's artboards to get past this — a frame that was never captured is the one
+defect this whole arrangement exists to prevent.
+
+Never create, delete or send anything in the owner's real data to produce a capture.
+
+## 1. Read before you draw
+
+In one pass:
+
+- The repository's `## Design` section (`AGENTS.md` or `CLAUDE.md`): the canvas and design system
+  links. No canvas: there is nothing to consolidate, and `design-setup` is the skill.
+- The canvas's `project/canvas.json`: its `pages`, its `boards` and which page each board is on, its
+  `notes`, its `designSystems`.
+- The design system's `README.md` and `tokens.json`.
+- The repository's design doc (`docs/design-system.md` or its equivalent).
+
+Then name, in one line each, what the feature actually changed:
+
+| changed | where it lands |
+| --- | --- |
+| a view's layout, content or states | the artboards for that view on the canvas's main page |
+| a new view, card or dialog | a new artboard on the main page, in the row its kind belongs to |
+| a token, glyph, state name or mark | the design system's `tokens.json`, its component guidelines, and the vocabulary tables in the repository's design doc |
+| a reusable part | a component in the design system, naming the real package or file |
+| nothing visible after all | say so and stop; the page is retired without a merge |
+
+A change you cannot place in that table is a change you have not understood yet. Go back to the
+captures.
+
+## 2. Fold it into the canvas's main page
+
+The main page holds the **agreed views**, one artboard per view and per state, laid out in its titled
+rows. Consolidation edits those artboards; it does not append the proposal's flow frames to them.
+
+- **Revise the existing artboard** for a view the feature changed, from the new captures. Keep the
+  real strings, keys and numbers.
+- **Add an artboard** only for a view or surface the main page does not have, in the row its kind
+  belongs to, in a free spot that covers nothing.
+- **Keep the proposal's flow on the feature page.** The main page is an inventory of views and
+  states, not a sequence of steps; a flow belongs to the feature that introduced it.
+- Update the row title notes and the provenance sticky if what the frames were captured from changed.
+
+Follow the canvas's own revising rules: read each artboard file before editing it, read the index
+again right before you send it, change only your keys, and move nothing the owner placed.
+
+## 3. Then the design system, then the repository
+
+- **Design system**: only if the feature introduced or changed a token, a glyph, a state, or a
+  reusable part. Exact values from the file that defines them, one usage note per token saying what
+  it is *for*. Revise the existing system; never start a second.
+- **Repository design doc**: the same change in prose, with the file that defines it named. The
+  sentence that the code is the source of truth stays, and the doc never grows a value the code does
+  not have.
+- Follow the repository's workflow for the doc: a branch or worktree that is not in
+  `factoryBranches`, its commit convention, a pull request if that is how it works.
+
+## 4. Retire the feature page
+
+Once the change is in the main page:
+
+- Rename the page's title note to `<feature> v<version> — shipped <date>, #<pr>`, so the record says
+  what shipped and when.
+- Delete the artboards of **rejected options** still on it, and any earlier version's page for the
+  same feature (`<feature>-v1` goes when `<feature>-v2` ships). The latest shipped version stays as
+  history.
+- Removing an artboard or a page is the owner's action in the canvas, not yours: ask them to delete
+  it, name exactly what to delete, and say what you already folded in.
+
+## 5. Report
+
+One line per thing: which views you redrew, what the captures were, what went into the design system
+and the doc, and what you are asking the owner to delete. Then the page link and the main page link.
+
+A frame you could not capture is reported, never filled in.
+
+## Checklist
+
+- [ ] Merged, built and capturable, all three verified
+- [ ] Every frame drawn from a capture of the built product, none copied from the proposal
+- [ ] Each change placed in the table, or explained
+- [ ] Main page artboards revised, not appended to
+- [ ] Design system and repository doc updated where the feature reached them
+- [ ] Feature page marked shipped, superseded versions named for deletion
+- [ ] Nothing redrawn from the proposal to get past the gate
