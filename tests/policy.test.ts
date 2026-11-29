@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ResourceLimitsSchema } from '../src/contracts/factory-config.ts';
 import {
   RepoConfigSchema,
@@ -16,6 +16,7 @@ import {
   describeHold,
   ownerMustFix,
   ownsRef,
+  readBlockers,
   resolveDependencies,
 } from '../src/policy/dependencies.ts';
 import { OutboundPolicyError, assertOutboundAllowed } from '../src/policy/outbound.ts';
@@ -418,11 +419,44 @@ describe('resolveDependencies', () => {
       ],
     },
     {
+      name: 'an open blocker in a managed repository holds, naming its state',
+      ready: [t(5, ['github:me/lib#1'])],
+      blockers: [['github:me/lib#1', found({ ...t(1, [], 'in_progress'), ref: 'github:me/lib#1' })]],
+      expected: ['#5 hold github:me/lib#1: not done: in progress, no Run yet'],
+    },
+    {
+      name: 'a done blocker in a managed repository releases on the base branch, never stacked',
+      ready: [t(5, ['github:me/lib#1'])],
+      blockers: [['github:me/lib#1', found({ ...t(1, [], 'done'), ref: 'github:me/lib#1' })]],
+      expected: ['#5 start trunk'],
+    },
+    {
+      name: 'same-repository and cross-repository blockers are all waited for, never stacked',
+      ready: [t(5, [1, 'github:me/lib#1'])],
+      blockers: [
+        [1, found(t(1, [], 'in_review'))],
+        ['github:me/lib#1', found({ ...t(1, [], 'done'), ref: 'github:me/lib#1' })],
+      ],
+      runs: [run(1, 'done')],
+      expected: ['#5 hold #1: not done: in review, its latest Run done'],
+    },
+    {
+      name: 'a missing or unreadable blocker in a managed repository holds',
+      ready: [t(5, ['github:me/lib#1', 'github:me/lib#2'])],
+      blockers: [
+        ['github:me/lib#1', { kind: 'missing' }],
+        ['github:me/lib#2', { kind: 'unreadable' }],
+      ],
+      expected: [
+        '#5 hold github:me/lib#1: does not exist; github:me/lib#2: could not be read',
+      ],
+    },
+    {
       name: 'a blocker in another repository or tracker',
       ready: [t(5, ['github:me/lib#1', 'jira:ABC-2']), t(6, ['github:Me/App#1'])],
       blockers: [['github:Me/App#1', found(t(1, [], 'done'))]],
       expected: [
-        '#5 hold github:me/lib#1: in another repository; jira:ABC-2: in another repository',
+        '#5 hold github:me/lib#1: in a repository the factory does not manage; jira:ABC-2: in a repository the factory does not manage',
         '#6 start trunk',
       ],
     },
@@ -483,6 +517,19 @@ describe('resolveDependencies', () => {
         new Set([ref(2)]),
       ),
     ).toEqual([ref(3), ref(4)]);
+  });
+
+  it('reads cross-repository blockers from their own source, once, without following them', async () => {
+    const get = vi.fn(async (r: TicketRef) => ({ ...t(1, [ref(9)], 'done'), ref: r }));
+    const lookups = await readBlockers(
+      [t(5, ['github:me/lib#1', 'github:me/none#1'])],
+      config,
+      { get: async () => Promise.reject(new Error('same-repo source must not be used')) },
+      () => {},
+      (r) => (r.startsWith('github:me/lib#') ? { get } : undefined),
+    );
+    expect(get).toHaveBeenCalledTimes(1);
+    expect([...lookups.keys()]).toEqual(['github:me/lib#1']);
   });
 
   it('tells holds the owner must fix from holds that clear by waiting', () => {

@@ -198,7 +198,18 @@ export const resolveDependencies = (input: DependencyInput): Verdict[] => {
         holds.push({ blocker, reason });
       };
       if (!inRepo(blocker)) {
-        hold({ kind: 'other-repository' });
+        // Another managed repository: only its state matters, never its own blockers. A ref not
+        // in `blockers` belongs to a repository the factory does not manage.
+        const lookup = input.blockers.get(blocker);
+        if (lookup?.kind === 'found') {
+          if (lookup.ticket.status === 'done') continue;
+          const run = latestRun(runs, blocker);
+          hold({ kind: 'not-done', status: lookup.ticket.status, ...(run && { run: run.status }) });
+        } else if (lookup) {
+          hold({ kind: lookup.kind });
+        } else {
+          hold({ kind: 'other-repository' });
+        }
         continue;
       }
       const component = componentOf.get(ticket.ref);
@@ -254,6 +265,8 @@ export const resolveDependencies = (input: DependencyInput): Verdict[] => {
     const [blocker, ...others] = ticket.blockedBy ?? [];
     const [hold, ...otherHolds] = holds;
     if (blocker === undefined || others.length > 0 || !hold || otherHolds.length > 0) return;
+    // Repositories share no branch: a blocker elsewhere never stacks.
+    if (!inRepo(blocker)) return;
     if (hold.blocker !== blocker || hold.reason.kind !== 'not-done') return;
     if (hold.reason.run !== 'done' || hold.reason.pr !== undefined) return;
     const run = latestRun(runs, blocker);
@@ -303,7 +316,7 @@ export const describeHold = ({ reason }: Hold): string => {
     case 'depends-on-cycle':
       return 'depends on a dependency cycle';
     case 'other-repository':
-      return 'in another repository';
+      return 'in a repository the factory does not manage';
     case 'missing':
       return 'does not exist';
     case 'unreadable':
@@ -343,24 +356,40 @@ export const readBlockers = async (
   config: Pick<RepoConfig, 'ticketSource'>,
   source: Pick<TicketSource, 'get'>,
   onUnreadable: (ref: TicketRef, error: unknown) => void = () => {},
+  /** The source of a managed repository other than this one, for a blocker that lives there. */
+  sourceFor: (ref: TicketRef) => Pick<TicketSource, 'get'> | undefined = () => undefined,
 ): Promise<Map<TicketRef, BlockerLookup>> => {
   const readyRefs = ready.map((t) => t.ref);
   const lookups = new Map<TicketRef, BlockerLookup>();
+  const read = async (ref: TicketRef, from: Pick<TicketSource, 'get'>): Promise<void> => {
+    try {
+      lookups.set(ref, { kind: 'found', ticket: await from.get(ref) });
+    } catch (error) {
+      if (error instanceof TicketNotFoundError) {
+        lookups.set(ref, { kind: 'missing' });
+      } else {
+        onUnreadable(ref, error);
+        lookups.set(ref, { kind: 'unreadable' });
+      }
+    }
+  };
+  // Cross-repository blockers are read once; their own blockers are theirs to resolve.
+  const external = new Set<TicketRef>();
+  for (const t of ready) {
+    if (t.status === 'done') continue;
+    for (const b of t.blockedBy ?? []) if (!ownsRef(config.ticketSource, b)) external.add(b);
+  }
+  for (const ref of [...external].sort(compareRefs)) {
+    const from = sourceFor(ref);
+    if (from) await read(ref, from);
+  }
   let frontier = blockersToRead(ready, config, new Set(readyRefs));
   while (frontier.length > 0 && lookups.size < MAX_BLOCKER_READS) {
     for (const ref of frontier.slice(0, MAX_BLOCKER_READS - lookups.size)) {
-      try {
-        lookups.set(ref, { kind: 'found', ticket: await source.get(ref) });
-      } catch (error) {
-        if (error instanceof TicketNotFoundError) {
-          lookups.set(ref, { kind: 'missing' });
-        } else {
-          onUnreadable(ref, error);
-          lookups.set(ref, { kind: 'unreadable' });
-        }
-      }
+      await read(ref, source);
     }
-    const found = [...lookups.values()].flatMap((l) => (l.kind === 'found' ? [l.ticket] : []));
+    const found = [...lookups]
+      .flatMap(([ref, l]) => (l.kind === 'found' && ownsRef(config.ticketSource, ref) ? [l.ticket] : []));
     frontier = blockersToRead(found, config, new Set([...readyRefs, ...lookups.keys()]));
   }
   return lookups;
