@@ -1324,6 +1324,37 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     expect(pushed(t.calls)[0]?.args).toContain('--force-with-lease=fractory/1:pushed-sha');
   });
 
+  it("publishes the agent's rebased commits without replaying the stacked rebase", async () => {
+    const t = await startConflict(false);
+    const record = await executeRun('run1', t.deps);
+
+    expect(record.status).toBe('done');
+    expect(record.baseBranch).toBe('main');
+    // One rebase, the runner's own at the start; none at publish, and no abort.
+    expect(rebases(t)).toHaveLength(1);
+    expect(gitCalls(t)).not.toContain('rebase --abort');
+    expect(pushed(t.calls)).toHaveLength(1);
+  });
+
+  it("moves a branch left on its pre-rebase commit to the agent's commit", async () => {
+    const t = await adopting({
+      trigger: { kind: 'manual' },
+      failOn: (file, args) =>
+        file === 'git' && args.includes('rebase') && !args.includes('--abort'),
+      git: (args) => {
+        const key = args.join(' ');
+        if (key === 'diff --name-only --diff-filter=U') return 'src/a.ts\n';
+        if (key === 'rev-parse HEAD') return 'agent-commit';
+        if (key === 'rev-parse --verify refs/heads/fractory/1') return 'old-commit';
+        if (key.includes('REBASE_HEAD')) return '';
+        return undefined;
+      },
+    });
+    await earlier(t);
+    expect((await executeRun('run1', t.deps)).status).toBe('done');
+    expect(gitCalls(t)).toContain('checkout -B fractory/1 agent-commit');
+  });
+
   it('a rebase the agent leaves unfinished is aborted and stops the Run without publishing', async () => {
     const t = await startConflict(true);
     const record = await executeRun('run1', t.deps);
