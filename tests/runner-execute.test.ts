@@ -1271,6 +1271,7 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     expect(rebases(t)).toEqual([]);
     expect(pushed(t.calls)[0]?.args.slice(2)).toEqual([
       'push',
+      '--force-with-lease=fractory/1:pushed-sha',
       '--set-upstream',
       'origin',
       'fractory/1',
