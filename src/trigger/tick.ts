@@ -19,6 +19,7 @@ import { type Gh, feedbackItems, summarizeChecks } from '../github/gh.ts';
 import {
   byTicketOrder,
   describeHold,
+  ownsRef,
   ownerMustFix,
   readBlockers,
   resolveDependencies,
@@ -551,6 +552,26 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
     }
   };
 
+  /** The ticket sources of the other managed repositories; one that cannot be loaded is left out. */
+  const managedSources = async (
+    repoPath: string,
+  ): Promise<{ ticketSource: RepoConfig['ticketSource']; source: TicketSource }[]> => {
+    const found = await Promise.all(
+      factory.repos
+        .filter((other) => other !== repoPath)
+        .map(async (other) => {
+          try {
+            const c = await deps.loadRepoConfig(other);
+            return [{ ticketSource: c.ticketSource, source: deps.createTicketSource(c.ticketSource, c.mode) }];
+          } catch (error) {
+            log.warn(`could not load ${other} to read its Tickets: ${message(error)}`);
+            return [];
+          }
+        }),
+    );
+    return found.flat();
+  };
+
   /** Acts on the verdicts of `resolveDependencies`; it decides nothing about dependencies. */
   const queueReadyTickets = async (
     repoPath: string,
@@ -559,9 +580,15 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
   ): Promise<void> => {
     const ready = await source.listReady();
     const byRef = new Map(ready.map((t) => [t.ref, t]));
-    const blockers = await readBlockers(ready, config, source, (ref, error) =>
-      // A failed read proves nothing: the blocker is not known to be done, so it holds.
-      log.warn(`could not read blocker ${ref}: ${message(error)}`),
+    const others = await managedSources(repoPath);
+    const blockers = await readBlockers(
+      ready,
+      config,
+      source,
+      (ref, error) =>
+        // A failed read proves nothing: the blocker is not known to be done, so it holds.
+        log.warn(`could not read blocker ${ref}: ${message(error)}`),
+      (ref) => others.find((o) => ownsRef(o.ticketSource, ref))?.source,
     );
     const verdicts = resolveDependencies({
       ready,
