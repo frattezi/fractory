@@ -1,6 +1,6 @@
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Worktree } from '@ai-hero/sandcastle';
 import { z } from 'zod';
 import { type AgentKind, profileFor, profileLabel } from '../contracts/agents.ts';
@@ -165,12 +165,16 @@ class Executor {
     return (await this.exec('git', args, { cwd })).stdout.trim();
   }
 
-  /** Whether a rebase is stopped in the worktree: git keeps `REBASE_HEAD` while one is. */
+  /**
+   * Whether a rebase is stopped in the worktree: git keeps `rebase-merge` or `rebase-apply` in the
+   * git dir while one is, and removes it when the rebase ends. `REBASE_HEAD` outlives the rebase.
+   */
   private async rebaseInProgress(cwd: string): Promise<boolean> {
-    const head = await this.git(cwd, 'rev-parse', '--verify', '--quiet', 'REBASE_HEAD').catch(
-      () => '',
-    );
-    return head !== '';
+    for (const dir of ['rebase-merge', 'rebase-apply']) {
+      const path = await this.git(cwd, 'rev-parse', '--git-path', dir).catch(() => '');
+      if (path !== '' && (await stat(resolve(cwd, path)).then(() => true, () => false))) return true;
+    }
+    return false;
   }
 
   private async abortRebase(record: RunRecord, cwd: string): Promise<void> {
@@ -647,20 +651,6 @@ class Executor {
         () => true,
         () => false,
       );
-    if (await inHistory(tipSha)) {
-      const updated =
-        record.baseSha === tipSha
-          ? record
-          : await this.registry.update(record.id, { baseSha: tipSha });
-      return { record: updated };
-    }
-    let forkPoint: string | undefined;
-    for (const sha of forkCandidates) {
-      if (await inHistory(sha)) {
-        forkPoint = sha;
-        break;
-      }
-    }
     const pushedSha = await this.exec(
       'git',
       ['ls-remote', '--heads', remote, `refs/heads/${branch}`],
@@ -672,6 +662,21 @@ class Executor {
         return undefined;
       },
     );
+    if (await inHistory(tipSha)) {
+      const updated =
+        record.baseSha === tipSha
+          ? record
+          : await this.registry.update(record.id, { baseSha: tipSha });
+      // An earlier Run may have rebased the branch already: the push still replaces the remote's.
+      return { record: updated, ...(pushedSha === undefined ? {} : { lease: pushedSha }) };
+    }
+    let forkPoint: string | undefined;
+    for (const sha of forkCandidates) {
+      if (await inHistory(sha)) {
+        forkPoint = sha;
+        break;
+      }
+    }
     const identity = await this.tipCommitter(cwd);
     await this.log(
       record,
