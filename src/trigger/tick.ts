@@ -37,6 +37,7 @@ import { listRerunRequests } from '../registry/reruns.ts';
 import { recordTicketsSnapshot, ticketsSnapshotPath } from '../registry/tickets-snapshot.ts';
 import { pruneAutomationRuns } from './automation-prune.ts';
 import { acceptAutomationRequests } from './automations.ts';
+import { MAX_CONFLICT_FAILURES, trailingConflictFailures } from './conflict-streak.ts';
 import { TICK_INTERVAL_SECONDS } from './launchd.ts';
 import { type QueueInput, branchFor, queueRun, readTicketFacts } from './queue.ts';
 import { type Logger, type PidState, acquireLock } from './support.ts';
@@ -292,6 +293,13 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
         }
 
         if (pr.mergeable === 'CONFLICTING') {
+          // Repeated failures wait for the owner, who re-runs the Ticket.
+          if (trailingConflictFailures(ticketRuns).length >= MAX_CONFLICT_FAILURES) {
+            log.warn(
+              `${prUrl} conflicts and ${MAX_CONFLICT_FAILURES} conflict Runs failed: waiting for the owner`,
+            );
+            continue;
+          }
           // One Run per base movement: a failed read proves nothing, so wait for the next tick.
           const baseSha = await deps.branchTip(repoPath, config, pr.baseRefName).catch((e) => {
             log.warn(`could not read the tip of ${pr.baseRefName} for ${prUrl}: ${message(e)}`);

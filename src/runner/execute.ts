@@ -138,6 +138,14 @@ interface LeftRebase {
 }
 
 /** Thrown by `publish` when its rebase conflicted and was left in progress. */
+/** A `conflict` Run's branch has nothing ahead of the base: its change is already there. */
+class AlreadyOnBase extends Error {
+  constructor(readonly base: string) {
+    super(`nothing is left to publish: the change is already on ${base}`);
+    this.name = 'AlreadyOnBase';
+  }
+}
+
 class RebaseConflict extends Error {
   constructor(
     readonly left: LeftRebase,
@@ -735,6 +743,44 @@ class Executor {
     return { record: updated, ...(pushedSha === undefined ? {} : { lease: pushedSha }) };
   }
 
+  /** The Ticket's change is already on the base: close its open PR and the Ticket, saying so. */
+  private async closeAsLanded(
+    record: RunRecord,
+    config: RepoConfig,
+    source: TicketSource,
+    cwd: string,
+    base: string,
+    target: PushTarget,
+  ): Promise<RunRecord> {
+    const body = `This change is already on ${base}, so there is nothing left to merge. Closing.`;
+    try {
+      assertOutboundAllowed(body, config.mode);
+      const trigger = record.trigger;
+      const prNumber = trigger.kind === 'conflict' ? String(trigger.prNumber) : '';
+      const repoArgs = target.repo ? ['--repo', target.repo] : [];
+      await this.exec('gh', ['pr', 'close', prNumber, ...repoArgs, '--comment', body], { cwd });
+      await source.comment(record.ticketRef, body);
+      await source.setStatus(record.ticketRef, 'done');
+    } catch (error) {
+      await this.log(record, `publishing failed: ${message(error)}`);
+      return this.finish(record.id, {
+        status: 'failed',
+        result: {
+          outcome: 'failed',
+          summary: `Closing the landed change failed: ${message(error)}`,
+        },
+      });
+    }
+    await this.log(record, `already on ${base}: closed the pull request and the Ticket`);
+    return this.finish(record.id, {
+      status: 'done',
+      result: {
+        outcome: 'done',
+        summary: `Already on ${base}; closed the pull request and the Ticket.`,
+      },
+    });
+  }
+
   /** Push the branch and open the PR, or reuse the open one. Returns the PR url. */
   private async publish(
     queued: RunRecord,
@@ -765,7 +811,11 @@ class Executor {
     const ahead = Number(
       await this.git(worktree, 'rev-list', '--count', `${baseRef}..${record.branch}`),
     );
-    if (!(ahead > 0)) throw new Error('the agent reported done but made no commits');
+    if (!(ahead > 0)) {
+      // Only a follow-up has earlier work that may have landed elsewhere; a first Run still fails.
+      if (record.trigger.kind === 'conflict') throw new AlreadyOnBase(base);
+      throw new Error('the agent reported done but made no commits');
+    }
 
     if (config.mode === 'work') {
       for (const entry of await this.commitMessages(worktree, baseRef, record.branch)) {
@@ -1378,6 +1428,16 @@ class Executor {
       }
       return this.finish(record.id, { status: 'done', result });
     } catch (error) {
+      if (error instanceof AlreadyOnBase) {
+        return this.closeAsLanded(
+          record,
+          config,
+          source,
+          worktree.worktreePath,
+          error.base,
+          target,
+        );
+      }
       await this.log(record, `publishing failed: ${message(error)}`);
       return this.finish(record.id, {
         status: 'failed',

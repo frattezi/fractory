@@ -212,4 +212,50 @@ describe('repoStatus', () => {
       }
     });
   });
+
+  it('lists a PR whose conflict Runs failed twice as waiting on the owner, with the last failure', () => {
+    const conflict = (id: string, at: string, summary: string) =>
+      makeRun({
+        id,
+        key: id,
+        status: 'failed',
+        trigger: { kind: 'conflict', prNumber: 7, baseSha: id },
+        createdAt: at,
+        result: { outcome: 'failed', summary },
+      });
+    const runs = [
+      makeRun({ id: 'a', key: 'ka', prUrl: PR }),
+      conflict('c1', '2026-05-31T11:00:00.000Z', 'first'),
+      conflict('c2', '2026-05-31T12:00:00.000Z', 'second'),
+    ];
+    const s = repoStatus({
+      repoPath: '/repo/app',
+      config: personal,
+      factoryRepos: ['/repo/app'],
+      runs,
+    });
+    expect(s.conflictStopped).toEqual([
+      { ticketRef: 'github:me/app#1', prUrl: PR, lastFailure: 'second' },
+    ]);
+    expect(formatStatus(s)).toMatch(
+      /Waiting on the owner: \n {2}- github:me\/app#1 .*Last failure: second/,
+    );
+    const rerun = [
+      ...runs,
+      makeRun({
+        id: 'm',
+        key: 'km',
+        trigger: { kind: 'manual' },
+        createdAt: '2026-05-31T13:00:00.000Z',
+      }),
+    ];
+    expect(
+      repoStatus({
+        repoPath: '/repo/app',
+        config: personal,
+        factoryRepos: ['/repo/app'],
+        runs: rerun,
+      }).conflictStopped,
+    ).toEqual([]);
+  });
 });
