@@ -1172,6 +1172,31 @@ describe('PR handling', () => {
       );
     });
 
+    it('queues no more conflict Runs after two consecutive failures, until the Ticket is re-run', async () => {
+      const h = await conflicting();
+      const failedConflict = (id: string, baseSha: string, at: string) =>
+        makeRun({
+          id,
+          trigger: { kind: 'conflict', prNumber: 7, baseSha },
+          status: 'failed',
+          createdAt: at,
+        });
+      await h.registry.write(failedConflict('c1', 'old1', '2026-05-31T11:00:00.000Z'));
+      await tick(h.deps);
+      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(
+        2,
+      );
+      const [, second] = (await h.registry.list())
+        .filter((r) => r.trigger.kind === 'conflict')
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      await h.registry.update(second?.id ?? '', { status: 'failed' });
+      h.tips.set('main', 'basesha2');
+      await tick(h.deps);
+      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(
+        2,
+      );
+    });
+
     it('waits when the base tip cannot be read', async () => {
       const h = await conflicting();
       h.tips.set('main', new Error('network'));

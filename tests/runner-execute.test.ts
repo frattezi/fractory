@@ -589,6 +589,24 @@ describe('executeRun', () => {
     expect(pushed(t.calls)).toHaveLength(0);
   });
 
+  it('closes the pull request and the Ticket when a conflict Run has nothing ahead of the base', async () => {
+    const t = await setup({
+      commitsAhead: '0',
+      trigger: { kind: 'conflict', prNumber: 9, baseSha: 'abc' },
+    });
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('done');
+    expect(pushed(t.calls)).toHaveLength(0);
+    const close = t.calls.find(
+      (c) => c.file === 'gh' && c.args.slice(0, 2).join(' ') === 'pr close',
+    );
+    expect(close?.args.slice(0, 2)).toEqual(['pr', 'close']);
+    expect(close?.args[2]).toBe('9');
+    expect(t.comments).toHaveLength(1);
+    expect(t.comments[0]).toContain('already on');
+    expect(t.statuses).toEqual(['done']);
+  });
+
   it('keeps the Run done when only the Ticket status update fails', async () => {
     const t = await setup();
     t.deps.ticketSource = {

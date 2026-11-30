@@ -3,6 +3,11 @@ import type { HostState } from '../contracts/host-state.ts';
 import type { Mode, RepoConfig } from '../contracts/repo-config.ts';
 import { requiresPrGate, requiresTicketGate } from '../contracts/repo-config.ts';
 import { ACTIVE_STATUSES, type NeedsHumanReason, type RunRecord } from '../contracts/run.ts';
+import {
+  MAX_CONFLICT_FAILURES,
+  lastFailure,
+  trailingConflictFailures,
+} from '../trigger/conflict-streak.ts';
 
 /**
  * What an interactive agent (Claude Code, OpenCode) needs to know before working in a repository:
@@ -37,6 +42,8 @@ export interface RepoStatus {
     blockers: string[];
     holds?: { blocker: string; reason: string }[];
   }[];
+  /** Open PRs whose `conflict` Runs failed repeatedly: no more are queued until the owner re-runs. */
+  conflictStopped: { ticketRef: string; prUrl: string; lastFailure: string }[];
   needsHuman: {
     ticketRef: string;
     reason: NeedsHumanReason;
@@ -81,6 +88,7 @@ export const repoStatus = (input: {
     openPrs: [],
     waitingOnBlockers: [],
     needsHuman: [],
+    conflictStopped: [],
     factoryBranches: [],
   };
   if (!config) return status;
@@ -115,6 +123,28 @@ export const repoStatus = (input: {
         question: run.result.question,
         runId: run.id,
         ...(answered.has(run.id) && { answered: true }),
+      });
+    }
+  }
+  // A failed Run carries no PR url: the Ticket's earlier Runs know the open PR.
+  for (const ref of new Set(
+    input.runs.filter((r) => r.repoPath === repoPath).map((r) => r.ticketRef),
+  )) {
+    const ticketRuns = input.runs.filter((r) => r.repoPath === repoPath && r.ticketRef === ref);
+    const streak = trailingConflictFailures(ticketRuns);
+    const last = streak.at(-1);
+    const pr = [...ticketRuns].reverse().find((r) => r.prUrl);
+    if (
+      last &&
+      pr?.prUrl &&
+      streak.length >= MAX_CONFLICT_FAILURES &&
+      pr.prState !== 'MERGED' &&
+      pr.prState !== 'CLOSED'
+    ) {
+      status.conflictStopped.push({
+        ticketRef: ref,
+        prUrl: pr.prUrl,
+        lastFailure: lastFailure(last),
       });
     }
   }
@@ -154,13 +184,16 @@ export const formatStatus = (s: RepoStatus): string => {
         }`,
     ),
   );
-  section(
-    'Waiting on the owner',
-    s.needsHuman.map(
+  section('Waiting on the owner', [
+    ...s.needsHuman.map(
       (n) =>
         `${n.ticketRef} ${n.reason}: ${n.question}${n.answered ? ' (answered, waiting for the next tick)' : ''}`,
     ),
-  );
+    ...s.conflictStopped.map(
+      (c) =>
+        `${c.ticketRef} ${c.prUrl} conflicts and its conflict Runs failed repeatedly; re-run the Ticket to retry. Last failure: ${c.lastFailure}`,
+    ),
+  ]);
   section('Hands-off branches', s.factoryBranches);
   return lines.join('\n');
 };
