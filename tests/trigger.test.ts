@@ -1162,10 +1162,14 @@ describe('PR handling', () => {
       const [run] = (await h.registry.list()).filter((r) => r.trigger.kind === 'conflict');
       await h.registry.update(run?.id ?? '', { status: 'needs-human' });
       await tick(h.deps);
-      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(1);
+      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(
+        1,
+      );
       h.tips.set('main', 'basesha2');
       await tick(h.deps);
-      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(2);
+      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(
+        2,
+      );
     });
 
     it('waits when the base tip cannot be read', async () => {

@@ -293,12 +293,10 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
 
         if (pr.mergeable === 'CONFLICTING') {
           // One Run per base movement: a failed read proves nothing, so wait for the next tick.
-          const baseSha = await deps
-            .branchTip(repoPath, config, pr.baseRefName)
-            .catch((e) => {
-              log.warn(`could not read the tip of ${pr.baseRefName} for ${prUrl}: ${message(e)}`);
-              return undefined;
-            });
+          const baseSha = await deps.branchTip(repoPath, config, pr.baseRefName).catch((e) => {
+            log.warn(`could not read the tip of ${pr.baseRefName} for ${prUrl}: ${message(e)}`);
+            return undefined;
+          });
           if (baseSha !== undefined) {
             await queueFollowUp(source, ticketLatest, {
               kind: 'conflict',
