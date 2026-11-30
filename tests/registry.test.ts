@@ -86,6 +86,13 @@ describe('RunRegistry', () => {
     await expect(registry.write({ ...record('x'), status: 'weird' } as never)).rejects.toThrow();
   });
 
+  it('keys a conflict Trigger by the base SHA', () => {
+    const ref = 'github:me/repo#1';
+    expect(runKey(ref, { kind: 'conflict', prNumber: 3, baseSha: 'b1' })).toBe(
+      'github:me/repo#1:conflict:b1',
+    );
+  });
+
   it('keys an answer Trigger by the Run it answers', () => {
     const ref = 'github:me/repo#1';
     expect(runKey(ref, { kind: 'answer', runId: 'r1' })).toBe('github:me/repo#1:answer:r1');

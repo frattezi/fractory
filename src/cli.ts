@@ -32,6 +32,7 @@ import {
   AnswerRequestSchema,
   type RunRecord,
   answerRequestPath,
+  runKey,
 } from './contracts/run.ts';
 import { type TicketRef, TicketRefSchema, type TicketSource } from './contracts/ticket.ts';
 import { doctor, renderFindings } from './doctor/doctor.ts';
@@ -474,6 +475,17 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
           const pr = await env.gh.viewPr(record.repoPath, record.prUrl);
           if (pr.state === 'CLOSED') return 'its pull request was closed without merging';
           if (pr.mergeable === 'CONFLICTING') {
+            // The tick queues one `conflict` Run per base SHA, so only a conflict that Run already
+            // failed to clear is the owner's. An unreadable tip proves nothing.
+            const config = await loadRepoConfig(record.repoPath);
+            const tip = await createBranchTip(env.exec)(record.repoPath, config, pr.baseRefName);
+            if (tip === undefined) return undefined;
+            const key = runKey(record.ticketRef, {
+              kind: 'conflict',
+              prNumber: pr.number,
+              baseSha: tip,
+            });
+            if (!(await registry.list()).some((r) => r.key === key)) return undefined;
             return `its pull request conflicts with the base branch (${record.prUrl})`;
           }
           return undefined;

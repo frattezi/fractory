@@ -18,6 +18,8 @@ export const TriggerSchema = z.discriminatedUnion('kind', [
     prNumber: z.number().int(),
     commentId: z.string(),
   }),
+  /** The open PR turned `CONFLICTING` with the base branch at `baseSha`: bring the branch up to date. */
+  z.object({ kind: z.literal('conflict'), prNumber: z.number().int(), baseSha: z.string().min(1) }),
   z.object({ kind: z.literal('manual') }),
   /** The owner answered the `needs-human` question of Run `runId` (Spec 0005). */
   z.object({ kind: z.literal('answer'), runId: z.string().min(1) }),
@@ -147,6 +149,8 @@ export const runKey = (ticketRef: string, trigger: Trigger): string => {
       return `${ticketRef}:ticket-ready`;
     case 'ci-failed':
       return `${ticketRef}:ci-failed:${trigger.headSha}`;
+    case 'conflict':
+      return `${ticketRef}:conflict:${trigger.baseSha}`;
     case 'review-comment':
       return `${ticketRef}:review-comment:${trigger.commentId}`;
     case 'manual':

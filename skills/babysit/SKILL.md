@@ -72,10 +72,12 @@ without this one's change. The summary names the Ticket, the Run and its questio
 - **failed**: read the Run's log (`fractory runs` gives its path). A flake, a missing base or a host
   limit gets a re-run without asking (`fractory run <ticketRef>`, then babysit again). A failure on
   the Ticket's own terms goes to the owner with your diagnosis.
-- **a pull request that cannot merge**: a Run whose change conflicts with the base branch, or whose
-  pull request was closed, stops babysitting at once. No Trigger starts a Run for a conflict, so
-  nothing will fix it on its own, and the branch is hands-off: the owner rebases it, or closes the
-  pull request and lets a new Run rebuild the Ticket.
+- **a pull request that cannot merge**: a pull request that was closed stops babysitting at once. A
+  conflicting one does not: the tick queues a `conflict` follow-up Run that rebases the branch onto
+  the base (the agent resolves conflicts), and babysitting adopts it like a CI follow-up. Only a
+  conflict that Run already failed to clear on the current base SHA stops babysitting; the branch is
+  then hands-off: the owner rebases it, or closes the pull request and lets a new Run rebuild the
+  Ticket.
 - **timed out**: check `fractory status` for a Held queue or a stuck tick before assuming the Ticket
   is at fault.
 

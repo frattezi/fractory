@@ -54,9 +54,9 @@ export interface BabysitDeps {
    */
   isTicketFinished?: (ticketRef: string) => Promise<boolean>;
   /**
-   * Why the Run's pull request cannot merge, or undefined when nothing blocks it. Conflicts with
-   * the base branch are the case that matters: no Trigger starts a Run for them, so the pull
-   * request would sit open until the deadline. A read that fails returns undefined, because a
+   * Why the Run's pull request cannot merge, or undefined when nothing blocks it. A conflict
+   * the factory's `conflict` Run already failed to clear on the current base SHA is the case that
+   * matters: nothing else will fix it, so the pull request would sit open until the deadline. A read that fails returns undefined, because a
    * failed read of external state proves nothing.
    */
   prBlockedReason?: (run: RunRecord) => Promise<string | undefined>;
