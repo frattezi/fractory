@@ -231,6 +231,28 @@ describe('babysit', () => {
     expect(lines).toContain('github:me/app#1: ci-failed Run two took over');
   });
 
+  it('adopts a conflict follow-up Run instead of stopping on the conflict', async () => {
+    const first = makeRun({ id: 'one', status: 'queued' });
+    const followUp = makeRun({
+      id: 'two',
+      status: 'running',
+      trigger: { kind: 'conflict', prNumber: 1, baseSha: 'abc' },
+      createdAt: '2026-05-31T11:00:00.000Z',
+    });
+    const { deps, lines } = harness({
+      states: [[first], [first, followUp], [first, merged({ id: 'two' })]],
+    });
+    const summary = await babysit({
+      repoPaths: [REPO],
+      tickets: ['github:me/app#1'],
+      pollMs: 1,
+      perTicketMs: 1_000,
+      deps,
+    });
+    expect(summary.outcome).toBe('merged');
+    expect(lines).toContain('github:me/app#1: conflict Run two took over');
+  });
+
   it('times out instead of waiting forever', async () => {
     const queued = makeRun({ id: 'q', status: 'queued' });
     const { deps } = harness({ states: [[queued]] });

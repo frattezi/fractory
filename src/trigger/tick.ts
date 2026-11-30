@@ -98,6 +98,7 @@ const launchGroup = (run: RunRecord): number => {
     case 'answer':
       return 0;
     case 'ci-failed':
+    case 'conflict':
     case 'review-comment':
     case 'restack':
       return 1;
@@ -288,6 +289,24 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
             headSha: pr.headRefOid,
           });
           continue;
+        }
+
+        if (pr.mergeable === 'CONFLICTING') {
+          // One Run per base movement: a failed read proves nothing, so wait for the next tick.
+          const baseSha = await deps
+            .branchTip(repoPath, config, pr.baseRefName)
+            .catch((e) => {
+              log.warn(`could not read the tip of ${pr.baseRefName} for ${prUrl}: ${message(e)}`);
+              return undefined;
+            });
+          if (baseSha !== undefined) {
+            await queueFollowUp(source, ticketLatest, {
+              kind: 'conflict',
+              prNumber: pr.number,
+              baseSha,
+            });
+            continue;
+          }
         }
 
         // Without our own login we cannot tell our comments from a human's: wait, don't guess.

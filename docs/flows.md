@@ -49,10 +49,16 @@ Fractory validates the result with `RunResultSchema`. A throw or an invalid valu
 
 | Trigger | `followUp` | Prompt section |
 | --- | --- | --- |
-| `ticket-ready`, `manual` | `undefined` | none |
+| `ticket-ready`, `manual`, `conflict`, `restack` | `undefined` | none |
 | `ci-failed` | `{ kind: 'ci-failed', prNumber, log }` | the failing CI log, as data |
 | `review-comment` | `{ kind: 'review-comment', prNumber, comment }` | the review comment, as data |
 | `answer` | `{ kind: 'answer', reason, question, answer }` | the question and the owner's Answer |
+
+A `conflict` Run starts when an open factory pull request turns `CONFLICTING` and its Ticket has
+no queued or running Run. The tick queues one per base-branch head SHA, keyed
+`<ticketRef>:conflict:<baseSha>`, on the Ticket's branch. The Run brings the branch up to date with
+the base, hands any conflict to the agent, runs the checks and publishes. One it cannot resolve
+stops for the owner, and no other starts until the base branch moves.
 
 An `answer` Run starts when the owner answers a `needs-human` Run's question in Fractory Manager
 (`<registryDir>/<runId>.answer.json`). The tick queues one Run per Answer on the Ticket's branch,

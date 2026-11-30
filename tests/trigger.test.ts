@@ -1136,6 +1136,47 @@ describe('PR handling', () => {
     expect(summary.queued).toHaveLength(1);
   });
 
+  describe('conflict follow-up', () => {
+    const conflicting = async () => {
+      const h = await withPr();
+      h.gh.prs.set(PR_URL, makePr({ mergeable: 'CONFLICTING' }));
+      h.tips.set('main', 'basesha1');
+      return h;
+    };
+
+    it('queues one conflict Run per base SHA, keyed by it', async () => {
+      const h = await conflicting();
+      await tick(h.deps);
+      await tick(h.deps);
+      const queued = (await h.registry.list()).filter((r) => r.trigger.kind === 'conflict');
+      expect(queued).toHaveLength(1);
+      expect(queued[0]).toMatchObject({
+        key: 'github:me/app#1:conflict:basesha1',
+        trigger: { kind: 'conflict', baseSha: 'basesha1' },
+      });
+    });
+
+    it('does not queue another on the same base SHA once that Run stopped, but does after the base moves', async () => {
+      const h = await conflicting();
+      await tick(h.deps);
+      const [run] = (await h.registry.list()).filter((r) => r.trigger.kind === 'conflict');
+      await h.registry.update(run?.id ?? '', { status: 'needs-human' });
+      await tick(h.deps);
+      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(1);
+      h.tips.set('main', 'basesha2');
+      await tick(h.deps);
+      expect((await h.registry.list()).filter((r) => r.trigger.kind === 'conflict')).toHaveLength(2);
+    });
+
+    it('waits when the base tip cannot be read', async () => {
+      const h = await conflicting();
+      h.tips.set('main', new Error('network'));
+      const summary = await tick(h.deps);
+      expect(summary.queued).toEqual([]);
+      expect(summary.errors).toBe(0);
+    });
+  });
+
   describe('merge rules', () => {
     const cases: {
       name: string;
