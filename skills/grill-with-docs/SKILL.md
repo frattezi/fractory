@@ -173,11 +173,11 @@ The design proposal is part of what the owner approves, not a follow-up to it. S
 - The Spec links the page instead of describing the screens in prose.
 - You send the owner **the page link** (`<canvas url>#page-<page id>`), not a list of frame names.
 
-The agreed views on the canvas's main page are never edited here. A merged feature's page is folded
-back into them by `consolidate-design`, after the change is built and the binary rebuilt, so the main
-views keep being drawn from the real product rather than from a proposal — and the feature's page is
-deleted in the same pass. The page is working material for one decision, not a record: the record is
-the Spec, the pull request, and the main page it fed.
+The agreed views in the canvas's main design are never edited here. A merged feature's page is folded
+into a new version of the main design by `consolidate-design`, after the change is built and the binary
+rebuilt, so the main views keep being drawn from the real product rather than from a proposal — and the
+feature's page is deleted in the same pass. The page is working material for one decision, not a record:
+the record is the Spec, the pull request, and the version of the main design it fed.
 
 
 ## Domain modeling

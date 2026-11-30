@@ -1,6 +1,6 @@
 ---
 name: consolidate-design
-description: Fold a shipped feature's design page back into the project's main design — the canvas's agreed views, the design system, and the repository's design doc — then delete the page. Use after a feature that changed the interface is merged and the product rebuilt, or when asked to consolidate, merge or tidy up feature designs.
+description: Fold shipped features' design pages into a new version of the project's main design — the canvas's agreed views, the design system, and the repository's design doc — then delete the feature pages. Use after a feature that changed the interface is merged and the product rebuilt, or when asked to consolidate, merge or tidy up feature designs.
 license: MIT
 ---
 
@@ -11,8 +11,12 @@ named `<feature>-v<version>`, and never touches the agreed views. That keeps a p
 mistaken for the product — and it means the main design falls behind the moment a feature ships.
 
 This skill closes that loop: it takes a shipped feature's page and folds its change into the
-**main design representation** — the canvas's main page, the design system, and the repository's
+**main design representation** — the canvas's main design, the design system, and the repository's
 design doc — so the three keep describing the product as it now is.
+
+The main design is **versioned**. Every consolidation produces a new version of it, on its own page,
+and leaves the version before it untouched. The owner can compare the two, and a bad consolidation
+costs nothing to undo.
 
 The rule that governs everything here, the same one `design-setup` runs on: **the code is the source
 of truth.** A proposal is what the feature was *meant* to look like. The main views say what it
@@ -53,8 +57,8 @@ Then name, in one line each, what the feature actually changed:
 
 | changed | where it lands |
 | --- | --- |
-| a view's layout, content or states | the artboards for that view on the canvas's main page |
-| a new view, card or dialog | a new artboard on the main page, in the row its kind belongs to |
+| a view's layout, content or states | the artboards for that view on the new version's page |
+| a new view, card or dialog | a new artboard on the new version's page, in the row its kind belongs to |
 | a token, glyph, state name or mark | the design system's `tokens.json`, its component guidelines, and the vocabulary tables in the repository's design doc |
 | a reusable part | a component in the design system, naming the real package or file |
 | nothing visible after all | say so and stop; the page is retired without a merge |
@@ -62,20 +66,39 @@ Then name, in one line each, what the feature actually changed:
 A change you cannot place in that table is a change you have not understood yet. Go back to the
 captures.
 
-## 2. Fold it into the canvas's main page
+## 2. Build the next version of the main design
 
-The main page holds the **agreed views**, one artboard per view and per state, laid out in its titled
-rows. Consolidation edits those artboards; it does not append the proposal's flow frames to them.
+The main design holds the **agreed views**, one artboard per view and per state, laid out in its
+titled rows. Each version of it is a page of its own: page id `main-v<N>`, page name
+`Main design · v<N>`. A main page with no version is v1; keep its id and name.
 
-- **Revise the existing artboard** for a view the feature changed, from the new captures. Keep the
-  real strings, keys and numbers.
-- **Add an artboard** only for a view or surface the main page does not have, in the row its kind
-  belongs to, in a free spot that covers nothing.
-- **Keep the proposal's flow on the feature page.** The main page is an inventory of views and
-  states, not a sequence of steps; a flow belongs to the feature that introduced it.
-- Update the row title notes and the provenance sticky if what the frames were captured from changed.
+**One consolidation, one new version.** Gather every feature that passes the gate and has not been
+folded in yet, and fold them all into the same new version. Never one version per feature.
 
-Follow the canvas's own revising rules: read each artboard file before editing it, read the index
+1. **Find the current version**: the page the index's `launch.page` names, or the highest `main-v<N>`
+   when it names none. Read every artboard on it.
+2. **Create page `main-v<N+1>`** on the same canvas, and copy every artboard, title note and sticky of
+   the current version to it, at the same positions. Artboard files go in `project/main-v<N+1>/`, so no
+   file is shared between versions and an edit to one can never change the other. Repoint the relative
+   links inside the copies (`support.js`, images, links between artboards).
+3. **Edit only the copies:**
+   - **Revise the artboard** of a view a feature changed, from the new captures. Keep the real strings,
+     keys and numbers.
+   - **Add an artboard** only for a view or surface the version does not have, in the row its kind
+     belongs to, in a free spot that covers nothing.
+   - **Leave out** the artboard of a view the product no longer has.
+   - **Keep the proposal's flow on the feature page.** A version is an inventory of views and states,
+     not a sequence of steps; a flow belongs to the feature that introduced it.
+   - Every other artboard is carried over as it was.
+4. **Say what the version is**: its provenance sticky names the version, the date, the release or commit
+   it was captured from, the features folded in, and the artboards revised, added and left out. An
+   artboard carried over without a new capture is named as carried over.
+5. **Move `launch.page`** to the new page, last, once every artboard is on it.
+
+The previous version is **never edited**: not its artboards, its notes, its name or its positions.
+Earlier versions stay until the owner deletes them; list them in the report, and never remove one.
+
+Follow the canvas's own revising rules: read each artboard file before copying it, read the index
 again right before you send it, change only your keys, and move nothing the owner placed.
 
 ## 3. Then the design system, then the repository
@@ -91,9 +114,10 @@ again right before you send it, change only your keys, and move nothing the owne
 
 ## 4. Retire the feature page
 
-A consolidated page is **deleted**. The main page is the only record of what the product looks like,
-and a shipped proposal kept beside it is a second answer to the same question — the thing this whole
-arrangement exists to prevent. The history lives where history belongs: the merged pull request, the
+A consolidated feature page is **deleted**. The current version of the main design is the only record
+of what the product looks like, and a shipped proposal kept beside it is a second answer to the same
+question — the thing this whole arrangement exists to prevent. Earlier versions of the main design are
+not proposals: each one is dated, and only the newest describes the product now. The history lives where history belongs: the merged pull request, the
 Spec that linked the page, and the repository's design doc.
 
 So the consolidation is not finished until the page is gone, every version of it:
@@ -113,8 +137,8 @@ than leaving it unmentioned.
 ## 5. Report
 
 One line per thing: which views you redrew, what the captures were, and what went into the design
-system and the doc. Then the main page link, the pull request the change shipped in, and the
-deletion you are asking the owner for.
+system and the doc. Then the link to the new version's page and to the version before it, the pull
+request each change shipped in, and the deletion you are asking the owner for.
 
 Do not link the feature page: it is on its way out, and a link invites it back as a reference.
 
@@ -125,7 +149,9 @@ A frame you could not capture is reported, never filled in.
 - [ ] Merged, built and capturable, all three verified
 - [ ] Every frame drawn from a capture of the built product, none copied from the proposal
 - [ ] Each change placed in the table, or explained
-- [ ] Main page artboards revised, not appended to
+- [ ] Every shipped, unconsolidated feature folded into one new version of the main design
+- [ ] New version on its own page with its own files; the previous version untouched
+- [ ] Provenance sticky written, and `launch.page` moved to the new version
 - [ ] Design system and repository doc updated where the feature reached them
 - [ ] Feature page and every version of it named for deletion, and confirmed deleted
 - [ ] Nothing redrawn from the proposal to get past the gate
