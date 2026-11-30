@@ -180,7 +180,14 @@ class Executor {
   private async rebaseInProgress(cwd: string): Promise<boolean> {
     for (const dir of ['rebase-merge', 'rebase-apply']) {
       const path = await this.git(cwd, 'rev-parse', '--git-path', dir).catch(() => '');
-      if (path !== '' && (await stat(resolve(cwd, path)).then(() => true, () => false))) return true;
+      if (
+        path !== '' &&
+        (await stat(resolve(cwd, path)).then(
+          () => true,
+          () => false,
+        ))
+      )
+        return true;
     }
     return false;
   }
