@@ -77,6 +77,45 @@ describe('loadRepoConfig', () => {
     }
   });
 
+  it('reads Context Profiles and refuses malformed ones naming the field', async () => {
+    const dir = await tmp();
+    const write = (extra: unknown) =>
+      writeFile(
+        join(dir, '.fractory.json'),
+        JSON.stringify({
+          mode: 'personal',
+          ticketSource: { kind: 'github', repo: 'me/app' },
+          hasCi: true,
+          ...(extra as object),
+        }),
+      );
+    await write({
+      contextProfiles: { coder: { skills: ['fractory'], rules: ['docs/a.md'] }, bare: {} },
+      flowContext: { build: 'coder' },
+    });
+    const config = await loadRepoConfig(dir);
+    expect(config.contextProfiles?.bare).toEqual({ skills: [], rules: [] });
+    expect(describeRepoConfig(config)).toMatchObject({ flowContext: { build: 'coder' } });
+
+    await write({});
+    const plain = await loadRepoConfig(dir);
+    expect(plain.contextProfiles).toBeUndefined();
+    expect(plain.flowContext).toBeUndefined();
+
+    const refused: [unknown, RegExp][] = [
+      [{ contextProfiles: { p: { skills: ['Bad_Name'] } } }, /skills/],
+      [{ contextProfiles: { p: { rules: ['/etc/x.md'] } } }, /rules/],
+      [{ contextProfiles: { p: { rules: ['../x.md'] } } }, /rules/],
+      [{ contextProfiles: { p: { rules: ['docs/x.txt'] } } }, /rules/],
+      [{ contextProfiles: { p: {} }, flowContext: { build: 'missing' } }, /flowContext/],
+      [{ flowContext: { build: 'missing' } }, /flowContext/],
+    ];
+    for (const [extra, field] of refused) {
+      await write(extra);
+      await expect(loadRepoConfig(dir)).rejects.toThrow(field);
+    }
+  });
+
   it('explains a missing or invalid file', async () => {
     const dir = await tmp();
     await expect(loadRepoConfig(dir)).rejects.toThrow(/fractory init/);
