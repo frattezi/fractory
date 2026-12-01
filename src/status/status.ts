@@ -22,6 +22,8 @@ export interface RepoStatus {
   configuredOnly: boolean;
   mode?: Mode;
   ticketGate?: boolean;
+  /** The Context Profile the repository's Flow maps to; absent when it has none. */
+  contextProfile?: { name: string; skills: number; rules: number };
   prGate?: boolean;
   autoMerge?: boolean;
   activeRuns: {
@@ -96,6 +98,15 @@ export const repoStatus = (input: {
   status.ticketGate = requiresTicketGate(config);
   status.prGate = requiresPrGate(config);
   status.autoMerge = config.mode === 'personal';
+  const profileName = config.flowContext?.[config.flow];
+  const profile = profileName === undefined ? undefined : config.contextProfiles?.[profileName];
+  if (profileName !== undefined && profile) {
+    status.contextProfile = {
+      name: profileName,
+      skills: profile.skills.length,
+      rules: profile.rules.length,
+    };
+  }
 
   const answered = new Set(input.answeredRunIds ?? []);
   const branches = new Set<string>();
@@ -161,6 +172,12 @@ export const formatStatus = (s: RepoStatus): string => {
     `${s.repoPath}: ${s.managed ? 'managed by Fractory' : 'has .fractory.json but is not in ~/.fractory/config.json (no tick runs it)'}`,
     `Mode: ${s.mode}. Ticket Gate ${s.ticketGate ? 'on' : 'off'}, PR Gate ${s.prGate ? 'on' : 'off'}, auto-merge ${s.autoMerge ? 'on' : 'off'}.`,
   ];
+  if (s.contextProfile) {
+    const { name, skills, rules } = s.contextProfile;
+    lines.push(
+      `Context Profile: ${name} (${skills} skill${skills === 1 ? '' : 's'}, ${rules} rules file${rules === 1 ? '' : 's'}).`,
+    );
+  }
   const section = (title: string, items: string[]): void => {
     lines.push(`${title}: ${items.length === 0 ? 'none' : ''}`);
     for (const item of items) lines.push(`  - ${item}`);

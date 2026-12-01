@@ -287,6 +287,31 @@ describe('executeRun Context Profile skills', () => {
   });
 });
 
+describe("executeRun with Fractory's own .fractory.json", () => {
+  it('mounts the fractory skill', async () => {
+    const own = JSON.parse(await readFile('.fractory.json', 'utf8')) as Record<string, unknown>;
+    const t = await setup({
+      configExtra: { contextProfiles: own.contextProfiles, flowContext: own.flowContext },
+    });
+    await executeRun('run1', {
+      ...t.deps,
+      hostSkillsDir: '/host/skills',
+      pathExists: async (path) => path === '/host/skills/fractory',
+    });
+    expect(t.agentRequests[0]?.sandbox).toMatchObject({
+      extra: {
+        mounts: [
+          {
+            hostPath: '/host/skills/fractory',
+            sandboxPath: '~/.claude/skills/fractory',
+            readonly: true,
+          },
+        ],
+      },
+    });
+  });
+});
+
 describe('executeRun Context Profile rules files', () => {
   const profile = {
     contextProfiles: { coder: { rules: ['docs/b.md', 'docs/a.md'] } },
