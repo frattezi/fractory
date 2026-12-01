@@ -287,6 +287,34 @@ describe('executeRun Context Profile skills', () => {
   });
 });
 
+describe('executeRun Context Profile rules files', () => {
+  const profile = {
+    contextProfiles: { coder: { rules: ['docs/b.md', 'docs/a.md'] } },
+    flowContext: { build: 'coder' },
+  };
+
+  it('appends them to the prompt, in order, with the output contract last', async () => {
+    const t = await setup({ configExtra: profile });
+    await mkdir(join(t.dir, 'wt', 'docs'), { recursive: true });
+    await writeFile(join(t.dir, 'wt', 'docs', 'a.md'), 'AAA');
+    await writeFile(join(t.dir, 'wt', 'docs', 'b.md'), 'BBB');
+    await executeRun('run1', t.deps);
+    const prompt = t.agentRequests[0]?.prompt ?? '';
+    expect(prompt.indexOf('RULES')).toBeLessThan(prompt.indexOf('## Rules file: docs/b.md'));
+    expect(prompt.indexOf('BBB')).toBeLessThan(prompt.indexOf('## Rules file: docs/a.md'));
+    expect(prompt.indexOf('AAA')).toBeLessThan(prompt.indexOf('## How to finish'));
+  });
+
+  it('stops needing access, naming the path, before any agent starts', async () => {
+    const t = await setup({ configExtra: profile });
+    const result = await executeRun('run1', t.deps);
+    expect(result.status).toBe('needs-human');
+    expect(result.result).toMatchObject({ outcome: 'needs-human', reason: 'needs-access' });
+    expect((result.result as { question: string }).question).toContain('docs/b.md');
+    expect(t.agentRequests).toHaveLength(0);
+  });
+});
+
 describe('executeRun', () => {
   it('caps the sandbox CPUs only when asked to', async () => {
     const capped = await setup();

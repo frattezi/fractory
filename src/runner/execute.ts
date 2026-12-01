@@ -1238,6 +1238,27 @@ class Executor {
       branch: record.branch,
       baseRef,
     });
+    const profileRules: { path: string; content: string }[] = [];
+    try {
+      const contextProfile = contextProfileFor(config, config.flow);
+      for (const path of contextProfile?.rules ?? []) {
+        const full = join(worktree.worktreePath, path);
+        const content = await readFile(full, 'utf8').catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          throw new ContextProfileError(
+            `The Context Profile names the rules file "${path}", but ${full} does not exist in the worktree. Add it to the repository.`,
+          );
+        });
+        profileRules.push({ path, content });
+      }
+    } catch (error) {
+      if (!(error instanceof ContextProfileError)) throw error;
+      await this.log(record, error.message);
+      return this.finish(record.id, {
+        status: 'needs-human',
+        result: { outcome: 'needs-human', reason: 'needs-access', question: error.message },
+      });
+    }
     let adoptedLease: string | undefined;
     let startLeft: LeftRebase | undefined;
     if (adopted) {
@@ -1317,12 +1338,13 @@ class Executor {
           completionSignal: COMPLETION_SIGNAL,
           // A stacked Run's prompt says where it stands, whatever the flow passes.
           buildPrompt:
-            stack || rebase
+            stack || rebase || profileRules.length > 0
               ? (input) =>
                   buildPrompt({
                     ...input,
                     stack: input.stack ?? stack,
                     rebase: input.rebase ?? rebase,
+                    profileRules: input.profileRules ?? profileRules,
                   })
               : buildPrompt,
           parseRunResult,
