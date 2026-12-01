@@ -36,36 +36,59 @@ export const DEFAULT_IDLE_TIMEOUT_SECONDS = 1800;
 /** A day: anything longer is a hung Run, not a slow suite. */
 export const MAX_IDLE_TIMEOUT_SECONDS = 86_400;
 
-export const RepoConfigSchema = z.object({
-  mode: ModeSchema,
-  ticketSource: TicketSourceConfigSchema,
-  /** Whether the repository has automated checks on pull requests. */
-  hasCi: z.boolean(),
-  /** Personal Mode only: opt into the Ticket Gate. Ignored in Work Mode, where it is always on. */
-  ticketGate: z.boolean().default(false),
-  baseBranch: z.string().default('main'),
-  /** Docker image the Run's sandbox uses. */
-  sandboxImage: z.string().optional(),
-  /** Agent iterations before a Run stops with `budget-exhausted`. */
-  maxIterations: z.number().int().positive().default(10),
-  /**
-   * Seconds the agent may be silent (no output at all, e.g. while it waits on the test suite)
-   * before the Run is stopped for silence. Passed to Sandcastle as `idleTimeoutSeconds`.
-   */
-  idleTimeoutSeconds: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_IDLE_TIMEOUT_SECONDS)
-    .default(DEFAULT_IDLE_TIMEOUT_SECONDS),
-  /** The flow a Run executes: a file `flows/<flow>.ts` in Fractory. */
-  flow: z
-    .string()
-    .regex(/^[a-z][a-z0-9-]*$/)
-    .default('build'),
-  /** `fractory rebuild`: shell commands run in order from the repo root. Absent means none. */
-  rebuild: z.array(z.string().min(1)).optional(),
+/** What a worker may load (skill directory names) and the Markdown rules appended to its prompt. */
+export const ContextProfileSchema = z.object({
+  skills: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).default([]),
+  rules: z.array(z.string().regex(/^(?!\/)(?!.*\.\.)[\w./-]+\.md$/)).default([]),
 });
+export type ContextProfile = z.infer<typeof ContextProfileSchema>;
+
+export const RepoConfigSchema = z
+  .object({
+    mode: ModeSchema,
+    ticketSource: TicketSourceConfigSchema,
+    /** Whether the repository has automated checks on pull requests. */
+    hasCi: z.boolean(),
+    /** Personal Mode only: opt into the Ticket Gate. Ignored in Work Mode, where it is always on. */
+    ticketGate: z.boolean().default(false),
+    baseBranch: z.string().default('main'),
+    /** Docker image the Run's sandbox uses. */
+    sandboxImage: z.string().optional(),
+    /** Agent iterations before a Run stops with `budget-exhausted`. */
+    maxIterations: z.number().int().positive().default(10),
+    /**
+     * Seconds the agent may be silent (no output at all, e.g. while it waits on the test suite)
+     * before the Run is stopped for silence. Passed to Sandcastle as `idleTimeoutSeconds`.
+     */
+    idleTimeoutSeconds: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_IDLE_TIMEOUT_SECONDS)
+      .default(DEFAULT_IDLE_TIMEOUT_SECONDS),
+    /** The flow a Run executes: a file `flows/<flow>.ts` in Fractory. */
+    flow: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]*$/)
+      .default('build'),
+    /** `fractory rebuild`: shell commands run in order from the repo root. Absent means none. */
+    rebuild: z.array(z.string().min(1)).optional(),
+    /** Named Context Profiles. Absent means none. */
+    contextProfiles: z.record(z.string(), ContextProfileSchema).optional(),
+    /** Flow name to the name of a profile in `contextProfiles`. Absent means no Flow has one. */
+    flowContext: z.record(z.string(), z.string()).optional(),
+  })
+  .superRefine((config, ctx) => {
+    for (const [flow, profile] of Object.entries(config.flowContext ?? {})) {
+      if (!config.contextProfiles || !(profile in config.contextProfiles)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['flowContext', flow],
+          message: `Context Profile "${profile}" is not declared in contextProfiles`,
+        });
+      }
+    }
+  });
 export type RepoConfig = z.infer<typeof RepoConfigSchema>;
 
 /**
