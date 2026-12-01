@@ -15,6 +15,26 @@ const personal = {
 
 const PR = 'https://github.com/me/app/pull/7';
 
+describe('repoStatus Context Profile', () => {
+  const withProfile = {
+    ...personal,
+    contextProfiles: { coder: { skills: ['a', 'b'], rules: ['docs/r.md'] } },
+    flowContext: { build: 'coder' },
+  } as RepoConfig;
+  const status = (config: RepoConfig) =>
+    formatStatus(
+      repoStatus({ repoPath: '/repo/app', config, factoryRepos: ['/repo/app'], runs: [] }),
+    );
+
+  it('names the profile and counts its skills and rules files', () => {
+    expect(status(withProfile)).toContain('Context Profile: coder (2 skills, 1 rules file).');
+  });
+
+  it('says nothing about a repository without a profile', () => {
+    expect(status(personal)).not.toContain('Context Profile');
+  });
+});
+
 describe('repoStatus', () => {
   it('says a repo without .fractory.json is not a Fractory repository', () => {
     const s = repoStatus({ repoPath: '/repo/app', config: undefined, factoryRepos: [], runs: [] });

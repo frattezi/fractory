@@ -9,5 +9,7 @@
   "baseBranch": "main",
   "sandboxImage": "sandcastle:fractory",
   "maxIterations": 10,
+  "contextProfiles": { "builder": { "skills": ["fractory"] } },
+  "flowContext": { "build": "builder" },
   "rebuild": ["pnpm install --frozen-lockfile", "pnpm typecheck", "fractory install"]
 }
