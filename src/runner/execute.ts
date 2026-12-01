@@ -1,8 +1,9 @@
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { Worktree } from '@ai-hero/sandcastle';
+import type { MountConfig, Worktree } from '@ai-hero/sandcastle';
 import { z } from 'zod';
+import { ContextProfileError, contextProfileFor, resolveSkills } from '../context/profile.ts';
 import { type AgentKind, profileFor, profileLabel } from '../contracts/agents.ts';
 import { FactoryConfigSchema } from '../contracts/factory-config.ts';
 import { REPO_CONFIG_FILE, type RepoConfig, RepoConfigSchema } from '../contracts/repo-config.ts';
@@ -60,6 +61,10 @@ export interface ExecuteDeps {
   cpus?: number;
   /** Where agent transcripts are read from to record a Run's token usage; `~/.claude/projects` by default. */
   transcripts?: TranscriptStore;
+  /** The owner's skills directory, second place a Context Profile's skills resolve; `~/.claude/skills` by default. */
+  hostSkillsDir?: string;
+  /** Whether a path exists (tests); a read that fails for another reason than absence throws. */
+  pathExists?: (path: string) => Promise<boolean>;
 }
 
 const GhPrListSchema = z.array(z.object({ url: z.string().url() }));
@@ -67,6 +72,15 @@ const GhRunListSchema = z.array(z.object({ databaseId: z.number().int() }));
 
 const defaultLoadRepoConfig = async (repoPath: string): Promise<RepoConfig> =>
   RepoConfigSchema.parse(JSON.parse(await readFile(join(repoPath, REPO_CONFIG_FILE), 'utf8')));
+
+const pathExists = (path: string): Promise<boolean> =>
+  stat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    },
+  );
 
 const defaultReadRules = (): Promise<string> =>
   readFile(join(FRACTORY_ROOT, 'rules', 'run-agent.md'), 'utf8');
@@ -1200,6 +1214,24 @@ class Executor {
       const baseSha = await this.git(record.repoPath, 'rev-parse', baseRef).catch(() => '');
       if (baseSha) record = await this.registry.update(record.id, { baseSha });
     }
+    let skillMounts: MountConfig[] = [];
+    try {
+      const contextProfile = contextProfileFor(config, config.flow);
+      if (contextProfile) {
+        skillMounts = await resolveSkills(contextProfile, {
+          repoPath: record.repoPath,
+          hostSkillsDir: this.deps.hostSkillsDir ?? join(homedir(), '.claude', 'skills'),
+          exists: this.deps.pathExists ?? pathExists,
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof ContextProfileError)) throw error;
+      await this.log(record, error.message);
+      return this.finish(record.id, {
+        status: 'needs-human',
+        result: { outcome: 'needs-human', reason: 'needs-access', question: error.message },
+      });
+    }
     const sandcastle = this.deps.sandcastle ?? (await sandcastleAdapter());
     const worktree = await sandcastle.createWorktree({
       repoPath: record.repoPath,
@@ -1273,7 +1305,11 @@ class Executor {
           followUp,
           rules,
           worktree: tracked,
-          sandbox: sandcastle.sandbox(config.sandboxImage, this.deps.cpus),
+          sandbox: sandcastle.sandbox(
+            config.sandboxImage,
+            this.deps.cpus,
+            skillMounts.length > 0 ? { mounts: skillMounts } : undefined,
+          ),
           agents: this.agents(sandcastle, config, usedAgents),
           logPath: record.logPath,
           maxIterations,

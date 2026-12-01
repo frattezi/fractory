@@ -69,6 +69,8 @@ interface Setup {
   flow?: string;
   /** `idleTimeoutSeconds` in `.fractory.json`; default: left out. */
   idleTimeoutSeconds?: number;
+  /** Raw extra `.fractory.json` fields, e.g. a Context Profile. */
+  configExtra?: Record<string, unknown>;
   /** What `worktree.run` throws instead of returning. */
   runError?: unknown;
   /** Overrides on the queued Run record, e.g. its own base branch. */
@@ -158,6 +160,7 @@ const setup = async (options: Setup = {}) => {
     ticketSource: { kind: 'github', repo: 'me/repo' },
     hasCi: true,
     maxIterations: 4,
+    ...options.configExtra,
     ...(options.flow ? { flow: options.flow } : {}),
     ...(options.idleTimeoutSeconds === undefined
       ? {}
@@ -184,7 +187,12 @@ const setup = async (options: Setup = {}) => {
       worktreeRequests.push(request);
       return worktree;
     },
-    sandbox: (image: string | undefined, cpus?: number) => ({ name: 'docker', image, cpus }),
+    sandbox: (image: string | undefined, cpus?: number, extra?: unknown) => ({
+      name: 'docker',
+      image,
+      cpus,
+      extra,
+    }),
     claudeCode: (model: string, o: { env?: Record<string, string> }) => {
       const provider = { name: 'claude', model, env: o.env ?? {} };
       providers.push(provider);
@@ -228,6 +236,56 @@ const setup = async (options: Setup = {}) => {
 
 const pushed = (calls: { file: string; args: string[] }[]) =>
   calls.filter((c) => c.file === 'git' && c.args.includes('push'));
+
+describe('executeRun Context Profile skills', () => {
+  const profile = {
+    contextProfiles: { coder: { skills: ['zeta', 'alpha', 'zeta'] } },
+    flowContext: { build: 'coder' },
+  };
+
+  it('mounts each skill read-only, repository first, sorted and deduplicated', async () => {
+    const t = await setup({ configExtra: profile });
+    const repoSkill = join(t.record.repoPath, '.agents', 'skills', 'alpha');
+    const result = await executeRun('run1', {
+      ...t.deps,
+      hostSkillsDir: '/host/skills',
+      pathExists: async (path) =>
+        [repoSkill, '/host/skills/alpha', '/host/skills/zeta'].includes(path),
+    });
+    expect(result.status).not.toBe('needs-human');
+    expect(t.agentRequests[0]?.sandbox).toMatchObject({
+      extra: {
+        mounts: [
+          { hostPath: repoSkill, sandboxPath: '~/.claude/skills/alpha', readonly: true },
+          { hostPath: '/host/skills/zeta', sandboxPath: '~/.claude/skills/zeta', readonly: true },
+        ],
+      },
+    });
+  });
+
+  it('stops needing access, naming the skill and both paths, before any agent starts', async () => {
+    const t = await setup({ configExtra: profile });
+    const result = await executeRun('run1', {
+      ...t.deps,
+      hostSkillsDir: '/host/skills',
+      pathExists: async (path) => path === '/host/skills/alpha',
+    });
+    expect(result.status).toBe('needs-human');
+    expect(result.result).toMatchObject({ outcome: 'needs-human', reason: 'needs-access' });
+    const question = (result.result as { question: string }).question;
+    expect(question).toContain('"zeta"');
+    expect(question).toContain('/host/skills/zeta');
+    expect(question).toContain(join(t.record.repoPath, '.agents', 'skills', 'zeta'));
+    expect(t.agentRequests).toHaveLength(0);
+    expect(t.worktreeRequests).toHaveLength(0);
+  });
+
+  it('mounts nothing for a Flow without a profile', async () => {
+    const t = await setup();
+    await executeRun('run1', t.deps);
+    expect(t.agentRequests[0]?.sandbox).toMatchObject({ extra: undefined });
+  });
+});
 
 describe('executeRun', () => {
   it('caps the sandbox CPUs only when asked to', async () => {
