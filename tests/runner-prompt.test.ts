@@ -194,3 +194,27 @@ describe('buildPrompt: a rebase in progress', () => {
     expect(prompt.indexOf('is in progress')).toBeLessThan(prompt.indexOf('## How to finish'));
   });
 });
+
+describe('buildPrompt: Context Profile rules files', () => {
+  it('puts them after the base rules, in order, under path headings, before the output contract', () => {
+    const prompt = buildPrompt({
+      rules: 'BASE',
+      ticket,
+      profileRules: [
+        { path: 'docs/b.md', content: 'BBB' },
+        { path: 'docs/a.md', content: 'AAA' },
+      ],
+    });
+    const at = (s: string) => prompt.indexOf(s);
+    expect(at('BASE')).toBeLessThan(at('## Rules file: docs/b.md'));
+    expect(at('## Rules file: docs/b.md\n\nBBB')).toBeLessThan(at('## Rules file: docs/a.md'));
+    expect(at('AAA')).toBeLessThan(at('## Ticket'));
+    expect(at('AAA')).toBeLessThan(at('## How to finish'));
+    expect(prompt.trimEnd().endsWith('Never push.')).toBe(true);
+  });
+
+  it('is unchanged without rules files', () => {
+    const plain = buildPrompt({ rules: 'R', ticket });
+    expect(buildPrompt({ rules: 'R', ticket, profileRules: [] })).toBe(plain);
+  });
+});

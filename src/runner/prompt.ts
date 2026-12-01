@@ -143,9 +143,14 @@ export const buildPrompt = (input: {
   stack?: Stack | undefined;
   /** Set when a conflicting rebase was left in progress for the agent to finish. */
   rebase?: RebaseInProgress | undefined;
+  /** A Context Profile's rules files, in the profile's order; they follow the base rules. */
+  profileRules?: readonly { path: string; content: string }[] | undefined;
 }): string =>
   [
     input.rules.trim(),
+    ...(input.profileRules ?? []).map(
+      ({ path, content }) => `## Rules file: ${path}\n\n${content.trim()}`,
+    ),
     `## Ticket ${input.ticket.ref}: ${input.ticket.title}
 
 ${input.ticket.url}
