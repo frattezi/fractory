@@ -1,12 +1,20 @@
 import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { type CliEnv, main, parseArgs } from '../src/cli.ts';
+import { PULL_REQUEST_SNAPSHOT_VERSION } from '../src/contracts/pull-request-snapshot.ts';
 import { ANSWER_REQUEST_VERSION, answerRequestPath } from '../src/contracts/run.ts';
 import { AutomationStore } from '../src/registry/automations.ts';
 import { RunRegistry } from '../src/registry/registry.ts';
-import { FakeGh, FakeSource, makeRun, makeTicket, memoryLogger } from './trigger-helpers.ts';
+import {
+  FakeGh,
+  FakeSource,
+  makeRun,
+  makeTicket,
+  memoryLogger,
+  writeJson,
+} from './trigger-helpers.ts';
 
 const setup = async () => {
   const root = await mkdtemp(join(tmpdir(), 'fractory-cli-'));
@@ -563,5 +571,104 @@ describe('fractory CLI', () => {
 
   it('keeps unused fixtures honest', () => {
     expect(makeRun().id).toBe('r1');
+  });
+});
+
+const A = 'github:me/app#1';
+const B = 'github:me/app#2';
+const C = 'github:me/app#3';
+
+describe('fractory report', () => {
+  const run = async (extra: string[] = []) => {
+    const { env, out, root, registry } = await setup();
+    const reg = registry;
+    await reg.write(
+      makeRun({
+        id: 'r1',
+        ticketRef: A,
+        ticketTitle: 'Add the thing',
+        prUrl: 'https://github.com/me/app/pull/11',
+        prState: 'MERGED',
+        result: { outcome: 'done', summary: 'Added it.' },
+      }),
+    );
+    await reg.write(
+      makeRun({
+        id: 'r2',
+        ticketRef: B,
+        ticketTitle: 'Use the thing',
+        branch: 'fractory/2-use',
+        status: 'failed',
+        result: { outcome: 'failed', summary: 'CI broke\nbadly.' },
+        createdAt: '2026-05-31T10:00:00.000Z',
+      }),
+    );
+    await reg.write(
+      makeRun({
+        id: 'r3',
+        ticketRef: B,
+        ticketTitle: 'Use the thing',
+        branch: 'fractory/2-use',
+        trigger: { kind: 'ci-failed', prNumber: 12, headSha: 'abc' },
+        prUrl: 'https://github.com/me/app/pull/12',
+        result: { outcome: 'done', summary: 'Fixed CI.' },
+        createdAt: '2026-05-31T11:00:00.000Z',
+      }),
+    );
+    await writeJson(join(dirname(join(root, 'host.json')), 'pull-requests', 'me__app.json'), {
+      version: PULL_REQUEST_SNAPSHOT_VERSION,
+      repo: 'me/app',
+      takenAt: '2026-06-01T00:00:00.000Z',
+      tickIntervalSeconds: 60,
+      pullRequests: [
+        {
+          url: 'https://github.com/me/app/pull/12',
+          number: 12,
+          title: 'Use the thing',
+          ownerIsAuthor: true,
+          reviewRequested: false,
+          headBranch: 'fractory/2-use',
+          baseBranch: 'main',
+          draft: false,
+          mergeable: 'mergeable',
+          checks: 'passing',
+          failingChecks: [],
+          unresolvedThreads: 0,
+          outdatedThreads: 0,
+          pendingDraftReview: false,
+        },
+      ],
+    });
+    env.exec = async (_cmd, args) => {
+      const a = args.join(' ');
+      if (a.includes('--grep=(#11)')) return 'deadbeef\n';
+      if (a.includes('show --name-only')) return 'src/a.ts\ntests/a.test.ts\n';
+      if (a.includes('main...fractory/2-use')) return 'src/b.ts\n';
+      throw new Error('git unavailable');
+    };
+    const code = await main(['report', A, B, C, ...extra], env);
+    return { code, text: out.join('\n') };
+  };
+
+  it('prints the Markdown for a three-Ticket stack (golden)', async () => {
+    const { code, text } = await run();
+    expect(code).toBe(0);
+    const golden = await readFile(join(import.meta.dirname, 'fixtures/report-stack.md'), 'utf8');
+    expect(`${text}\n`).toBe(golden);
+  });
+
+  it('prints the same data as JSON', async () => {
+    const { text } = await run(['--json']);
+    const data = JSON.parse(text);
+    expect(data.map((t: { ref: string }) => t.ref)).toEqual([A, B, C]);
+    expect(data[0].mergeCommit).toBe('deadbeef');
+    expect(data[1].runs).toHaveLength(2);
+    expect(data[2].runs).toEqual([]);
+    expect(data[2].pullRequest).toBeUndefined();
+  });
+
+  it('needs a Ticket ref', async () => {
+    const { env } = await setup();
+    expect(await main(['report'], env)).toBe(1);
   });
 });

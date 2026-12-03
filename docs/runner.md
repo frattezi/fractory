@@ -147,3 +147,11 @@ repository's source knows (any status, so backlog and done count), with `ref`, `
 - A failed read keeps the previous Tickets and sets `readFailure` (`at`, `message`); an empty list
   is written only when the source answered with no Tickets. `updatedAt` is the last good read.
 - Fractory Manager reads the file; it never calls a tracker.
+
+## Change report
+
+`fractory report <ticketRef>... [--json]` prints, for the Tickets given, each Ticket, its Runs with
+their Triggers and outcomes, its pull request (open, merged or closed) and merge commit, and the
+files changed, as Markdown, or as JSON with `--json`. It reads Run records and the Pull Request
+Snapshot, and calls git for the files; it calls no tracker and no forge. A Ticket with no Run, or
+no pull request, is listed as such. A git read that fails is printed as `unknown`, not as none.
