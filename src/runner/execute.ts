@@ -252,6 +252,33 @@ class Executor {
   }
 
   /**
+   * A previous Run may have left changes uncommitted; a rebase refuses a dirty worktree. Keep them
+   * as a work-in-progress commit first. Failing here is not a conflict, so it throws.
+   */
+  private async commitLeftovers(record: RunRecord, cwd: string, identity: string[]): Promise<void> {
+    try {
+      if ((await this.git(cwd, 'status', '--porcelain')) === '') return;
+      await this.exec('git', ['add', '-A'], { cwd });
+      await this.exec(
+        'git',
+        [
+          ...identity,
+          'commit',
+          '--no-verify',
+          '-m',
+          'WIP: changes left uncommitted by the last run',
+        ],
+        { cwd },
+      );
+      await this.log(record, 'committed the work an earlier Run left in the worktree');
+    } catch (error) {
+      throw new Error(
+        `Could not commit the uncommitted changes in the worktree before updating ${record.branch}: ${message(error)}`,
+      );
+    }
+  }
+
+  /**
    * Run a rebase. One that conflicts is left in progress for the agent to finish, with the
    * conflicted files and the commits being replayed; a failure with no conflict is aborted.
    */
@@ -262,6 +289,7 @@ class Executor {
     onto: string,
     from: string | undefined,
   ): Promise<{ rebase?: RebaseInProgress; files: string[]; detail: string } | undefined> {
+    await this.commitLeftovers(record, cwd, identity);
     const commits = (
       await this.git(cwd, 'log', '--reverse', '--oneline', `${from ?? onto}..HEAD`).catch(() => '')
     )
