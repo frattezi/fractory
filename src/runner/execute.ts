@@ -27,6 +27,7 @@ import {
 } from '../registry/comments.ts';
 import { RunRegistry } from '../registry/registry.ts';
 import { type TranscriptStore, fileTranscriptStore, measureRun } from '../tokens/tokens.ts';
+import { pullRequestTitleFor } from '../trigger/queue.ts';
 import { MissingCredentialError, refuseEnvCredentials, resolveCredentials } from './credentials.ts';
 import { type Exec, FRACTORY_ROOT, defaultExec } from './exec.ts';
 import { installPrePushHook } from './hook.ts';
@@ -900,7 +901,11 @@ class Executor {
     await this.assertBaseOnRemote(record, worktree, target.remote, base);
 
     const key = ticketKey(ticket.ref);
-    const title = outboundText(ticket.title, `Work on ${key}`, config.mode);
+    const title = outboundText(
+      pullRequestTitleFor(ticket.ref, ticket.title, config.conventions),
+      `Work on ${key}`,
+      config.mode,
+    );
     const header = `Ticket: ${ticket.url}`;
     // The agent's filled template, or today's body when there is none (or the agent returned none).
     const body = outboundText(

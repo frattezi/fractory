@@ -13,7 +13,7 @@ import {
 } from '../src/contracts/run.ts';
 import type { Ticket } from '../src/contracts/ticket.ts';
 import type { HostLoad } from '../src/policy/resources.ts';
-import { branchFor, byTicketOrder } from '../src/trigger/queue.ts';
+import { branchFor, byTicketOrder, pullRequestTitleFor } from '../src/trigger/queue.ts';
 import { acquireLock } from '../src/trigger/support.ts';
 import { tick } from '../src/trigger/tick.ts';
 import {
@@ -142,6 +142,45 @@ describe('ticket-ready Trigger', () => {
   it('drops a title that would trip the Work Mode outbound policy', () => {
     expect(branchFor('github:me/app#3', 'Ask Claude to fix it', 'work')).toBe('feat/3');
     expect(branchFor('jira:ABC-12', 'Add login', 'work')).toBe('feat/abc-12-add-login');
+  });
+});
+
+describe('repository conventions', () => {
+  const conventions = { titlePattern: '{key}: {title}', branchPattern: '{key}-{slug}' };
+
+  it('renders the title and the branch from the patterns for both trackers', () => {
+    expect(pullRequestTitleFor('jira:CARE-2826', 'Add login', conventions)).toBe(
+      'CARE-2826: Add login',
+    );
+    expect(pullRequestTitleFor('github:me/app#2240', 'Add login', conventions)).toBe(
+      '2240: Add login',
+    );
+    expect(branchFor('jira:CARE-2826', 'Add login', 'work', conventions)).toBe(
+      'CARE-2826-add-login',
+    );
+    expect(branchFor('github:me/app#2240', 'Add login', 'work', conventions)).toBe(
+      '2240-add-login',
+    );
+  });
+
+  it('cuts the branch at 60 characters on a separator', () => {
+    const branch = branchFor(
+      'jira:CARE-2826',
+      'Add a very long login page that keeps going and going and going',
+      'work',
+      conventions,
+    );
+    expect(branch.length).toBeLessThanOrEqual(60);
+    expect(branch).toBe('CARE-2826-add-a-very-long-login-page-that-keeps-going-and');
+  });
+
+  it('falls back to the pattern without the title when the policy trips', () => {
+    expect(branchFor('jira:CARE-1', 'Ask Claude to fix it', 'work', conventions)).toBe('CARE-1');
+  });
+
+  it("keeps today's title and branch when nothing is declared", () => {
+    expect(pullRequestTitleFor('jira:ABC-12', 'Add login', undefined)).toBe('Add login');
+    expect(branchFor('jira:ABC-12', 'Add login', 'work', {})).toBe('feat/abc-12-add-login');
   });
 });
 

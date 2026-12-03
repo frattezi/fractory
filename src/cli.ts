@@ -286,7 +286,9 @@ const queueManualRun = async (
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .at(-1);
   const source = env.createTicketSource(config.ticketSource, config.mode);
-  const branch = previous?.branch ?? branchFor(ref, (await source.get(ref)).title, config.mode);
+  const branch =
+    previous?.branch ??
+    branchFor(ref, (await source.get(ref)).title, config.mode, config.conventions);
   const { record } = await queueRun(
     { registry, factory, now: env.now, newId: env.newId },
     {
