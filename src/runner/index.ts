@@ -74,6 +74,7 @@ export const launchRun = async (
       ...current,
       status: 'failed',
       result: { outcome: 'failed', summary: 'The host process could not be started.' },
+      failure: { kind: 'infra' },
       updatedAt: new Date().toISOString(),
       finishedAt: new Date().toISOString(),
     });

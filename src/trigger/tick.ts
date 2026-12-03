@@ -233,6 +233,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
           status: 'failed',
           finishedAt: stamp,
           result: { outcome: 'failed', summary: 'Host process exited without recording a result.' },
+          failure: { kind: 'infra' },
         });
         summary.markedDead.push(run.id);
         log.warn(`Run ${run.id} marked failed: pid ${run.pid} is gone`);
