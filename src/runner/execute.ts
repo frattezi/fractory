@@ -6,7 +6,12 @@ import { z } from 'zod';
 import { ContextProfileError, contextProfileFor, resolveSkills } from '../context/profile.ts';
 import { type AgentKind, profileFor, profileLabel } from '../contracts/agents.ts';
 import { FactoryConfigSchema } from '../contracts/factory-config.ts';
-import { REPO_CONFIG_FILE, type RepoConfig, RepoConfigSchema } from '../contracts/repo-config.ts';
+import {
+  pullRequestIsDraft,
+  REPO_CONFIG_FILE,
+  type RepoConfig,
+  RepoConfigSchema,
+} from '../contracts/repo-config.ts';
 import {
   AM_COMMENT_PREFIX,
   type RunRecord,
@@ -929,6 +934,7 @@ class Executor {
         title,
         '--body',
         body,
+        ...(pullRequestIsDraft(config) ? ['--draft'] : []),
       ],
       { cwd: worktree },
     );
