@@ -11,11 +11,8 @@ import {
   createTicket,
   createTicketSource,
 } from './adapters/index.ts';
-import type { PullRequest } from './contracts/pull-request-snapshot.ts';
 import { babysit, formatBabysitSummary } from './babysit/babysit.ts';
 import { cleanup } from './cleanup/cleanup.ts';
-import { PullRequestSnapshotSchema } from './contracts/pull-request-snapshot.ts';
-import { type GitFacts, buildReport, renderReportMarkdown } from './report/report.ts';
 import {
   describeRepoConfig,
   factoryConfigPath,
@@ -24,6 +21,8 @@ import {
 } from './config/index.ts';
 import type { AutomationRunRecord } from './contracts/automation.ts';
 import type { FactoryConfig } from './contracts/factory-config.ts';
+import type { PullRequest } from './contracts/pull-request-snapshot.ts';
+import { PullRequestSnapshotSchema } from './contracts/pull-request-snapshot.ts';
 import {
   type Mode,
   type RepoConfig,
@@ -54,6 +53,7 @@ import { AutomationStore } from './registry/automations.ts';
 import { readHostState } from './registry/host-state.ts';
 import { RunRegistry } from './registry/registry.ts';
 import { ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
+import { type GitFacts, buildReport, renderReportMarkdown } from './report/report.ts';
 import { agentLogPath, runAgent } from './runner/agent.ts';
 import { launchAutomationRun } from './runner/automation.ts';
 import { resolveJiraCredentials } from './runner/credentials.ts';
