@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { FactoryConfig } from '../contracts/factory-config.ts';
-import type { Mode } from '../contracts/repo-config.ts';
+import type { Conventions, Mode } from '../contracts/repo-config.ts';
 import { RUN_RECORD_VERSION, type RunRecord, type Trigger, runKey } from '../contracts/run.ts';
 import type { TicketRef, TicketSource } from '../contracts/ticket.ts';
 import { assertOutboundAllowed } from '../policy/outbound.ts';
@@ -20,17 +20,76 @@ const refSlug = (ref: TicketRef): string =>
 
 export { byTicketOrder } from '../policy/dependencies.ts';
 
+/** `github:o/n#12` -> `12`, `jira:ABC-12` -> `ABC-12`. */
+export const ticketKey = (ref: TicketRef): string =>
+  ref.startsWith('jira:') ? ref.slice(5) : ref.slice(ref.lastIndexOf('#') + 1);
+
+export const MAX_BRANCH_LENGTH = 60;
+
+/** The one renderer for `titlePattern` and `branchPattern`: a placeholder means the same in both. */
+export const renderPattern = (
+  pattern: string,
+  values: { key: string; title: string; slug: string },
+): string =>
+  pattern.replace(/\{(key|title|slug)\}/g, (_, name: 'key' | 'title' | 'slug') => values[name]);
+
+/** The slug cut at a separator so a branch never ends mid-word; empty if no word fits. */
+const cutSlug = (slug: string, maxLength: number): string => {
+  if (slug.length <= maxLength) return slug;
+  if (maxLength > 0 && slug[maxLength] === '-') return slug.slice(0, maxLength);
+  const at = slug.lastIndexOf('-', maxLength);
+  return at > 0 ? slug.slice(0, at) : '';
+};
+
+/** A Run's pull request title: the declared pattern, else the Ticket's title. */
+export const pullRequestTitleFor = (
+  ref: TicketRef,
+  title: string,
+  conventions: Conventions | undefined,
+): string =>
+  conventions?.titlePattern
+    ? renderPattern(conventions.titlePattern, { key: ticketKey(ref), title, slug: slugify(title) })
+    : title;
+
+/** A branch from a declared pattern; `withTitle: false` leaves the title and slug parts out. */
+const patternBranch = (
+  pattern: string,
+  ref: TicketRef,
+  title: string,
+  withTitle: boolean,
+): string => {
+  const key = ticketKey(ref);
+  const bare = renderPattern(pattern, { key, title: '', slug: '' });
+  const uses = pattern.match(/\{(?:title|slug)\}/g)?.length ?? 0;
+  const slug = withTitle
+    ? cutSlug(
+        slugify(title, 200),
+        Math.floor((MAX_BRANCH_LENGTH - bare.length) / Math.max(uses, 1)),
+      )
+    : '';
+  return renderPattern(pattern, { key, title: slug, slug }).replace(/[^A-Za-z0-9]+$/, '');
+};
+
 /**
  * Branch for a new Run. Work Mode branches are shared names, so they carry no `fractory` prefix and
- * pass the outbound policy; the title part is dropped if it would trip the policy.
+ * pass the outbound policy; the title part is dropped if it would trip the policy. A declared
+ * `branchPattern` replaces the default shape.
  */
-export const branchFor = (ref: TicketRef, title: string, mode: Mode): string => {
+export const branchFor = (
+  ref: TicketRef,
+  title: string,
+  mode: Mode,
+  conventions?: Conventions,
+): string => {
   const prefix = mode === 'work' ? 'feat' : 'fractory';
   const titleSlug = slugify(title);
-  const candidates = [
-    titleSlug ? `${prefix}/${refSlug(ref)}-${titleSlug}` : '',
-    `${prefix}/${refSlug(ref)}`,
-  ].filter(Boolean);
+  const pattern = conventions?.branchPattern;
+  const candidates = pattern
+    ? [patternBranch(pattern, ref, title, true), patternBranch(pattern, ref, title, false)]
+    : [
+        titleSlug ? `${prefix}/${refSlug(ref)}-${titleSlug}` : '',
+        `${prefix}/${refSlug(ref)}`,
+      ].filter(Boolean);
   let lastError: unknown;
   for (const branch of candidates) {
     try {

@@ -670,7 +670,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
             break;
           }
           case 'start': {
-            const branch = branchFor(ticket.ref, ticket.title, config.mode);
+            const branch = branchFor(ticket.ref, ticket.title, config.mode, config.conventions);
             let baseSha: string | undefined;
             if (verdict.stackedOn !== undefined) {
               // The tip the stack starts from; unread, the Run records the one it branches from.
