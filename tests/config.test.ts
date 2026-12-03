@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { describeRepoConfig, loadFactoryConfig, loadRepoConfig } from '../src/config/index.ts';
-import { DEFAULT_IDLE_TIMEOUT_SECONDS } from '../src/contracts/repo-config.ts';
+import { DEFAULT_IDLE_TIMEOUT_SECONDS, pullRequestIsDraft } from '../src/contracts/repo-config.ts';
 
 const tmp = () => mkdtemp(join(tmpdir(), 'fractory-config-'));
 
@@ -26,6 +26,61 @@ describe('loadFactoryConfig', () => {
     await expect(loadFactoryConfig(path)).rejects.toThrow(/Invalid factory config/);
     await writeFile(path, '{nope');
     await expect(loadFactoryConfig(path)).rejects.toThrow(/not valid JSON/);
+  });
+});
+
+describe('loadRepoConfig conventions', () => {
+  const load = async (extra: Record<string, unknown>, mode = 'personal') => {
+    const dir = await tmp();
+    await writeFile(
+      join(dir, '.fractory.json'),
+      JSON.stringify({
+        mode,
+        ticketSource: { kind: 'github', repo: 'me/app' },
+        hasCi: true,
+        ...extra,
+      }),
+    );
+    return loadRepoConfig(dir);
+  };
+
+  it('accepts model, conventions and pullRequest.draft and shows them', async () => {
+    const declared = {
+      model: 'claude-sonnet-5-5',
+      conventions: { titlePattern: '{key}: {title}', branchPattern: '{key}-{slug}' },
+      pullRequest: { draft: false },
+    };
+    expect(describeRepoConfig(await load(declared, 'work'))).toMatchObject({
+      ...declared,
+      pullRequestDraft: false,
+    });
+    expect((await load({ conventions: {} })).conventions).toEqual({});
+  });
+
+  it('declares none of the three by default', async () => {
+    const config = await load({});
+    expect(config.model).toBeUndefined();
+    expect(config.conventions).toBeUndefined();
+    expect(config.pullRequest).toBeUndefined();
+  });
+
+  it('refuses an OpenCode model in Work Mode, naming the field', async () => {
+    await expect(load({ model: 'opencode-go/kimi-k3' }, 'work')).rejects.toThrow(/model/);
+    expect((await load({ model: 'opencode-go/kimi-k3' })).model).toBe('opencode-go/kimi-k3');
+  });
+
+  it('refuses a pattern with no or an unknown placeholder, naming the field', async () => {
+    await expect(load({ conventions: { titlePattern: 'Fix' } })).rejects.toThrow(/titlePattern/);
+    await expect(load({ conventions: { branchPattern: '{key}-{nope}' } })).rejects.toThrow(
+      /branchPattern/,
+    );
+  });
+
+  it('resolves pullRequest.draft from the Mode when absent', async () => {
+    expect(pullRequestIsDraft(await load({}, 'work'))).toBe(true);
+    expect(pullRequestIsDraft(await load({}))).toBe(false);
+    expect(pullRequestIsDraft(await load({ pullRequest: { draft: false } }, 'work'))).toBe(false);
+    expect(pullRequestIsDraft(await load({ pullRequest: { draft: true } }))).toBe(true);
   });
 });
 
