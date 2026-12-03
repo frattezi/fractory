@@ -1472,6 +1472,48 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     expect(pushed(t.calls)).toHaveLength(1);
   });
 
+  it('commits what a failed Run left uncommitted before the rebase, and starts the agent', async () => {
+    let dirty = true;
+    const t = await adopting({
+      trigger: { kind: 'manual' },
+      git: (args) => {
+        const key = args.join(' ');
+        if (key === 'status --porcelain') return dirty ? ' M src/a.ts\n?? src/new.ts\n' : '';
+        if (args.includes('commit')) {
+          dirty = false;
+          return '';
+        }
+        return undefined;
+      },
+    });
+    await earlier(t);
+    const record = await executeRun('run1', t.deps);
+
+    expect(record.status).toBe('done');
+    expect(t.agentRequests).toHaveLength(1);
+    const git = gitCalls(t);
+    const commit = git.findIndex((c) => c.includes(' commit '));
+    expect(git[commit - 1]).toBe('add -A');
+    expect(commit).toBeGreaterThan(-1);
+    expect(commit).toBeLessThan(git.findIndex((c) => c.includes(' rebase ')));
+  });
+
+  it('a worktree that cannot be committed fails the Run without calling it a conflict', async () => {
+    const t = await adopting({
+      trigger: { kind: 'manual' },
+      failOn: (file, args) => file === 'git' && args.includes('commit'),
+      git: (args) => (args.join(' ') === 'status --porcelain' ? ' M src/a.ts\n' : undefined),
+    });
+    await earlier(t);
+    const record = await executeRun('run1', t.deps);
+
+    expect(record.status).toBe('failed');
+    const summary = record.result?.outcome === 'failed' ? record.result.summary : '';
+    expect(summary).toContain('uncommitted changes');
+    expect(summary).not.toContain('conflict');
+    expect(t.agentRequests).toEqual([]);
+  });
+
   it('a branch an earlier Run already rebased is pushed with a lease on the remote tip', async () => {
     const t = await adopting({ trigger: { kind: 'manual' }, inHistory: ['main-tip-sha'] });
     await earlier(t);
