@@ -46,6 +46,18 @@ _Avoid_: job, execution, session
 A new Run the owner asks for on a Ticket whose latest Run failed or needed a human, continuing on that Ticket's branch. Unlike a follow-up Run, which a Trigger starts, only the owner starts a Re-run.
 _Avoid_: retry, restart
 
+**Recovery Run**:
+A follow-up Run the factory starts by itself on a Ticket whose latest Run failed on something an agent can fix: a push, a Restack, a timeout or the machine. It continues on the Ticket's branch with the failure in its prompt. Only Personal Mode starts one, and at most two follow one failure. Unlike a Re-run, the owner never asks for it.
+_Avoid_: retry, auto re-run, second attempt
+
+**Activity**:
+The step a running Run is on, as the flow or Fractory last reported it. It says what the Run is doing now, never how the Run ended.
+_Avoid_: phase, stage, status
+
+**Failure Kind**:
+What a failed Run failed on, from a closed set Fractory writes on the record: infra, publish, restack, timeout, flow or agent. It decides whether a Recovery Run follows.
+_Avoid_: error type, cause, reason
+
 **Blocker**:
 A Ticket another Ticket declares it depends on, written as a `Blocked by` line in the Relations section of its body. A blocker is satisfied once its Ticket is done in its own ticket source, and ready to build on once its latest Run is done with its pull request open. A Ticket with one blocker that is ready to build on starts as a Stack on it; otherwise, until every blocker is satisfied, the Ticket is a Held Ticket and no Run starts on it.
 _Avoid_: dependency, parent, prerequisite
