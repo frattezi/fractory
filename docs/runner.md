@@ -37,6 +37,12 @@ returns. The host process calls `executeRun(runId, deps)` (`src/runner/execute.t
    If the worktree cannot be read, the summary says so rather than claiming nothing was lost.
    Fractory sees only the agent's output stream, so it cannot tell a command still running from
    an agent that stopped: raise the setting for a repository whose commands are quiet for longer.
+7. Failure Kind: a failed Run's record carries `failure.kind`, and `fractory runs` and
+   `fractory status` show it. `publish`: a push or pull request failed. `restack`: a rebase could
+   not finish. `timeout`: the idle timeout. `infra`: a host process died or could not start, or
+   the Run could not get going. `flow`: the flow threw, could not be built or returned an invalid
+   result. `agent`: the agent returned `failed`. Records written before it have no kind and show
+   `-`.
 7. `needs-human`: Personal Mode comments the question on the Ticket; Work Mode never posts it.
    The owner answers it in Fractory Manager (`A` on the Run's row), which writes
    `<registryDir>/<runId>.answer.json`. Until the next tick picks it up, `fractory status` lists

@@ -32,8 +32,33 @@ export const TriggerSchema = z.discriminatedUnion('kind', [
     fromSha: z.string().min(1),
     tipSha: z.string().min(1),
   }),
+  /** Attempt `attempt` at recovering failed Run `runId` (Spec 0011). */
+  z.object({ kind: z.literal('recovery'), runId: z.string().min(1), attempt: z.number().int() }),
 ]);
 export type Trigger = z.infer<typeof TriggerSchema>;
+
+/** What a failed Run failed on (Spec 0011). */
+export const FailureKindSchema = z.enum(['infra', 'publish', 'restack', 'timeout', 'flow', 'agent']);
+export type FailureKind = z.infer<typeof FailureKindSchema>;
+
+export const RunFailureSchema = z.object({
+  kind: FailureKindSchema,
+  /** Set on a failed Recovery Run, and on the original once its recoveries are spent. */
+  recovery: z
+    .object({ attempt: z.number().int(), of: z.number().int(), spent: z.boolean() })
+    .optional(),
+});
+export type RunFailure = z.infer<typeof RunFailureSchema>;
+
+/** What a running Run is doing now; cleared when the Run ends. */
+export const RunActivitySchema = z.object({
+  name: z.string(),
+  since: z.string().datetime(),
+  /** Zero-based index of `name` in `steps`. */
+  step: z.number().int().nonnegative().optional(),
+  steps: z.array(z.string()).optional(),
+});
+export type RunActivity = z.infer<typeof RunActivitySchema>;
 
 export const NeedsHumanReasonSchema = z.enum([
   'ambiguous-spec',
@@ -128,6 +153,10 @@ export const RunRecordSchema = z.object({
    * failing on its own terms. Optional: still version 1.
    */
   stoppedForSilence: z.object({ idleTimeoutSeconds: z.number().int().positive() }).optional(),
+  /** What the Run is doing now. Optional: still version 1. */
+  activity: RunActivitySchema.optional(),
+  /** What a failed Run failed on. Optional: still version 1. */
+  failure: RunFailureSchema.optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   finishedAt: z.string().datetime().optional(),
@@ -164,6 +193,8 @@ export const runKey = (ticketRef: string, trigger: Trigger): string => {
       return answerKey(ticketRef, trigger.runId);
     case 'restack':
       return `${ticketRef}:restack:${trigger.tipSha}`;
+    case 'recovery':
+      return `${ticketRef}:recovery:${trigger.runId}:${trigger.attempt}`;
   }
 };
 

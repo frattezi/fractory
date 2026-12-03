@@ -279,3 +279,20 @@ describe('repoStatus', () => {
     ).toEqual([]);
   });
 });
+
+describe('repoStatus failed Runs', () => {
+  it('shows what a failed Run failed on, and nothing for a record without a kind', () => {
+    const status = (run: ReturnType<typeof makeRun>) =>
+      formatStatus(
+        repoStatus({
+          repoPath: '/repo/app',
+          config: personal,
+          factoryRepos: ['/repo/app'],
+          runs: [run],
+        }),
+      );
+    const failed = makeRun({ id: 'f', status: 'failed', repoPath: '/repo/app' });
+    expect(status({ ...failed, failure: { kind: 'publish' } })).toContain('f failed on publish');
+    expect(status(failed)).not.toContain('failed on');
+  });
+});

@@ -2,7 +2,12 @@ import { resolve } from 'node:path';
 import type { HostState } from '../contracts/host-state.ts';
 import type { Mode, RepoConfig } from '../contracts/repo-config.ts';
 import { requiresPrGate, requiresTicketGate } from '../contracts/repo-config.ts';
-import { ACTIVE_STATUSES, type NeedsHumanReason, type RunRecord } from '../contracts/run.ts';
+import {
+  ACTIVE_STATUSES,
+  type FailureKind,
+  type NeedsHumanReason,
+  type RunRecord,
+} from '../contracts/run.ts';
 import {
   MAX_CONFLICT_FAILURES,
   lastFailure,
@@ -33,6 +38,8 @@ export interface RepoStatus {
     branch: string;
     worktreePath?: string;
   }[];
+  /** The latest Run of each Ticket, when it failed: what it failed on (absent on older records). */
+  failedRuns: { id: string; ticketRef: string; kind?: FailureKind }[];
   /** Open PRs Fractory made: a review comment or red CI starts a follow-up Run on that branch. */
   openPrs: { ticketRef: string; branch: string; prUrl: string }[];
   /**
@@ -87,6 +94,7 @@ export const repoStatus = (input: {
     managed: config !== undefined && listed,
     configuredOnly: config !== undefined && !listed,
     activeRuns: [],
+    failedRuns: [],
     openPrs: [],
     waitingOnBlockers: [],
     needsHuman: [],
@@ -121,6 +129,13 @@ export const repoStatus = (input: {
       });
       branches.add(run.branch);
       continue;
+    }
+    if (run.status === 'failed') {
+      status.failedRuns.push({
+        id: run.id,
+        ticketRef: run.ticketRef,
+        ...(run.failure && { kind: run.failure.kind }),
+      });
     }
     const prOpen = run.prUrl && run.prState !== 'MERGED' && run.prState !== 'CLOSED';
     if (prOpen && run.prUrl) {
@@ -185,6 +200,10 @@ export const formatStatus = (s: RepoStatus): string => {
   section(
     'Active Runs',
     s.activeRuns.map((r) => `${r.ticketRef} ${r.status} on ${r.branch}`),
+  );
+  section(
+    'Failed Runs',
+    s.failedRuns.map((r) => `${r.ticketRef} ${r.id}${r.kind ? ` failed on ${r.kind}` : ''}`),
   );
   section(
     'Open factory PRs',

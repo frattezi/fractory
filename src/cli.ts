@@ -363,6 +363,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
         [
           'ID',
           'STATUS',
+          'FAILED ON',
           'MODE',
           'FLOW',
           'AGENTS',
@@ -376,6 +377,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
         ...runs.map((r) => [
           r.id,
           r.status,
+          r.failure?.kind ?? '-',
           r.mode ?? '-',
           r.flow ?? '-',
           r.agents?.join(',') || '-',

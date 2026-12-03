@@ -14,6 +14,7 @@ import {
 } from '../contracts/repo-config.ts';
 import {
   AM_COMMENT_PREFIX,
+  type FailureKind,
   type RunRecord,
   type RunResult,
   RunResultSchema,
@@ -790,6 +791,7 @@ class Executor {
           outcome: 'failed',
           summary: `Closing the landed change failed: ${message(error)}`,
         },
+        failure: { kind: 'publish' },
       });
     }
     await this.log(record, `already on ${base}: closed the pull request and the Ticket`);
@@ -1028,6 +1030,7 @@ class Executor {
       return this.finish(initial.id, {
         status: 'failed',
         result: { outcome: 'failed', summary: message(error) },
+        failure: { kind: 'infra' },
       });
     }
   }
@@ -1127,7 +1130,11 @@ class Executor {
       const files = conflicted.split('\n').filter(Boolean);
       const summary = `Rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) conflicts${files.length > 0 ? ` in ${files.join(', ')}` : ''}; the rebase was aborted and ${branch} is left as it was pushed for the owner. ${message(error)}`;
       await this.log(record, summary);
-      return this.finish(record.id, { status: 'failed', result: { outcome: 'failed', summary } });
+      return this.finish(record.id, {
+        status: 'failed',
+        result: { outcome: 'failed', summary },
+        failure: { kind: 'restack' },
+      });
     }
 
     await this.exec(
@@ -1300,6 +1307,7 @@ class Executor {
         return this.finish(record.id, {
           status: 'failed',
           result: { outcome: 'failed', summary: updated.conflict },
+          failure: { kind: 'restack' },
         });
       }
       // A conflict is left in progress for the agent; the Run stops for the owner only if it fails.
@@ -1322,6 +1330,8 @@ class Executor {
     let sessionId: string | undefined;
     let iterationsUsed = 0;
     let silenced = false;
+    // What the last flow run failed on; the agent unless the flow or the clock says otherwise.
+    let failureKind: FailureKind = 'agent';
     const tracked = wrapWorktree(
       worktree,
       config.idleTimeoutSeconds,
@@ -1374,6 +1384,7 @@ class Executor {
         });
       } catch (error) {
         silenced = isIdleTimeout(error);
+        failureKind = silenced ? 'timeout' : 'flow';
         if (silenced) {
           await this.log(record, `stopped for silence: ${message(error)}`);
           flowResult = {
@@ -1397,6 +1408,7 @@ class Executor {
         }
       }
       const validated = RunResultSchema.safeParse(flowResult);
+      if (!validated.success) failureKind = 'flow';
       return validated.success
         ? validated.data
         : {
@@ -1427,6 +1439,7 @@ class Executor {
         if (result.outcome === 'done') {
           const summary = `${startLeft.summary}; the agent did not finish the rebase, so it was aborted, nothing was published and ${record.branch} is left as it was for the owner. ${startLeft.detail}`;
           result = { outcome: 'failed', summary };
+          failureKind = 'restack';
         }
       }
     }
@@ -1447,6 +1460,7 @@ class Executor {
       return this.finish(record.id, {
         status: 'failed',
         result,
+        failure: { kind: failureKind },
         ...(silenced
           ? { stoppedForSilence: { idleTimeoutSeconds: config.idleTimeoutSeconds } }
           : {}),
@@ -1524,6 +1538,7 @@ class Executor {
       return this.finish(record.id, {
         status: 'failed',
         result: { outcome: 'failed', summary: `Publishing failed: ${message(error)}` },
+        failure: { kind: 'publish' },
       });
     }
   }
