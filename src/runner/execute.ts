@@ -42,6 +42,7 @@ import {
 import { remoteFor } from './remote.ts';
 import { sandcastleAdapter } from './sandcastle.ts';
 import { isIdleTimeout, silenceSummary } from './silence.ts';
+import { findPullRequestTemplate } from './template.ts';
 import type { SandcastleAdapter } from './types.ts';
 
 export interface ExecuteDeps {
@@ -804,6 +805,7 @@ class Executor {
     queuedBaseRef: string,
     hooksDir: string,
     summary: string,
+    pullRequestBody: string | undefined,
     target: PushTarget,
     /** Remote tip of the branch before the Run rebased the branch it adopted. */
     adoptedLease?: string,
@@ -900,7 +902,12 @@ class Executor {
     const key = ticketKey(ticket.ref);
     const title = outboundText(ticket.title, `Work on ${key}`, config.mode);
     const header = `Ticket: ${ticket.url}`;
-    const body = outboundText(`${header}\n\n${summary}`, header, config.mode);
+    // The agent's filled template, or today's body when there is none (or the agent returned none).
+    const body = outboundText(
+      pullRequestBody?.trim() ? pullRequestBody : `${header}\n\n${summary}`,
+      header,
+      config.mode,
+    );
     assertOutboundAllowed(title, config.mode);
     assertOutboundAllowed(body, config.mode);
     const created = await this.exec(
@@ -1259,6 +1266,9 @@ class Executor {
         result: { outcome: 'needs-human', reason: 'needs-access', question: error.message },
       });
     }
+    const pullRequestTemplate = await findPullRequestTemplate(worktree.worktreePath, (line) =>
+      this.log(record, line),
+    );
     let adoptedLease: string | undefined;
     let startLeft: LeftRebase | undefined;
     if (adopted) {
@@ -1338,13 +1348,14 @@ class Executor {
           completionSignal: COMPLETION_SIGNAL,
           // A stacked Run's prompt says where it stands, whatever the flow passes.
           buildPrompt:
-            stack || rebase || profileRules.length > 0
+            stack || rebase || profileRules.length > 0 || pullRequestTemplate !== undefined
               ? (input) =>
                   buildPrompt({
                     ...input,
                     stack: input.stack ?? stack,
                     rebase: input.rebase ?? rebase,
                     profileRules: input.profileRules ?? profileRules,
+                    pullRequestTemplate: input.pullRequestTemplate ?? pullRequestTemplate,
                   })
               : buildPrompt,
           parseRunResult,
@@ -1445,6 +1456,7 @@ class Executor {
           ref,
           hooksDir,
           result.summary,
+          pullRequestTemplate === undefined ? undefined : result.pullRequestBody,
           target,
           lease,
           moved,

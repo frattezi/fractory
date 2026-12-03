@@ -218,3 +218,22 @@ describe('buildPrompt: Context Profile rules files', () => {
     expect(buildPrompt({ rules: 'R', ticket, profileRules: [] })).toBe(plain);
   });
 });
+
+describe('buildPrompt pull request template', () => {
+  it('carries the template before the contract, and nothing without one', () => {
+    const prompt = buildPrompt({ rules: 'R', ticket, pullRequestTemplate: '## Why\n' });
+    expect(prompt).toContain('<pull-request-template>\n## Why\n</pull-request-template>');
+    expect(prompt.indexOf('## Why')).toBeLessThan(prompt.indexOf('## How to finish'));
+    expect(buildPrompt({ rules: 'R', ticket })).not.toContain('pull-request-template');
+  });
+
+  it('still accepts a done result without a body, and one with it', () => {
+    expect(parseRunResult('<result>{"outcome":"done","summary":"s"}</result>')).toEqual({
+      outcome: 'done',
+      summary: 's',
+    });
+    expect(
+      parseRunResult('<result>{"outcome":"done","summary":"s","pullRequestBody":"b"}</result>'),
+    ).toMatchObject({ pullRequestBody: 'b' });
+  });
+});

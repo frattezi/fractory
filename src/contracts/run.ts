@@ -45,7 +45,12 @@ export type NeedsHumanReason = z.infer<typeof NeedsHumanReasonSchema>;
 
 /** What the agent must return at the end of a Run (validated as Sandcastle structured output). */
 export const RunResultSchema = z.discriminatedUnion('outcome', [
-  z.object({ outcome: z.literal('done'), summary: z.string() }),
+  z.object({
+    outcome: z.literal('done'),
+    summary: z.string(),
+    /** The repository's pull request template, filled in; absent when there was none to fill. */
+    pullRequestBody: z.string().optional(),
+  }),
   z.object({ outcome: z.literal('failed'), summary: z.string() }),
   z.object({
     outcome: z.literal('needs-human'),
