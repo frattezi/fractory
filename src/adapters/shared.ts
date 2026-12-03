@@ -15,6 +15,8 @@ export interface AdapterOptions {
   sleep?: SleepFn;
   /** Where Jira credentials are read from. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
+  /** Reads the Jira credentials when `env` is not given (the Keychain, from the tick). */
+  resolveEnv?: () => Promise<Record<string, string | undefined>>;
   /** Jira issue type used by `createTicket`. Defaults to `Task`. */
   jiraIssueType?: string;
 }

@@ -3,6 +3,7 @@ import {
   MissingCredentialError,
   credentialKeysIn,
   resolveCredentials,
+  resolveJiraCredentials,
 } from '../src/runner/credentials.ts';
 import type { Exec } from '../src/runner/exec.ts';
 
@@ -69,6 +70,23 @@ describe('resolveCredentials', () => {
     );
     expect(error).not.toBeInstanceOf(MissingCredentialError);
     expect(error.message).toContain('fractory.claude.work');
+  });
+});
+
+describe('resolveJiraCredentials', () => {
+  it('reads the email and token into the env the Jira adapter reads', async () => {
+    const env = await resolveJiraCredentials(
+      keychain({ 'fractory.jira.email': 'me@acme.com', 'fractory.jira.token': 's3cret' }),
+    );
+    expect(env).toEqual({ JIRA_EMAIL: 'me@acme.com', JIRA_API_TOKEN: 's3cret' });
+  });
+
+  it('names the security command that creates a missing item', async () => {
+    const error = await resolveJiraCredentials(
+      keychain({ 'fractory.jira.email': 'me@acme.com' }),
+    ).catch((e) => e);
+    expect(error).toBeInstanceOf(MissingCredentialError);
+    expect(error.question).toContain('security add-generic-password -s fractory.jira.token');
   });
 });
 

@@ -53,6 +53,7 @@ import { RunRegistry } from './registry/registry.ts';
 import { ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
 import { agentLogPath, runAgent } from './runner/agent.ts';
 import { launchAutomationRun } from './runner/automation.ts';
+import { resolveJiraCredentials } from './runner/credentials.ts';
 import { type Exec as RunnerExec, defaultExec as defaultRunnerExec } from './runner/exec.ts';
 import { launchRun } from './runner/index.ts';
 import type { SandcastleAdapter } from './runner/types.ts';
@@ -127,8 +128,17 @@ export const defaultEnv = (): CliEnv => {
     gh: createGh(defaultExec),
     launchctl: realLaunchctl,
     resolveBin: (name) => resolveBin(name),
-    createTicketSource: (config, mode) => createTicketSource(config, { mode }),
-    createTicket,
+    createTicketSource: (config, mode) =>
+      createTicketSource(config, {
+        mode,
+        // The tick runs under launchd with no Jira credentials: they come from the Keychain.
+        resolveEnv: () => resolveJiraCredentials(defaultRunnerExec),
+      }),
+    createTicket: (config, input, options) =>
+      createTicket(config, input, {
+        ...options,
+        resolveEnv: () => resolveJiraCredentials(defaultRunnerExec),
+      }),
     launchRun,
     launchAutomationRun: (record, factory) =>
       launchAutomationRun(record, { store: new AutomationStore(factory.automationsDir) }),

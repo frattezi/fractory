@@ -23,15 +23,15 @@ export const CREDENTIAL_ENV_KEYS = [
 
 export class MissingCredentialError extends Error {
   constructor(
-    readonly profile: AgentProfile,
+    readonly label: string,
     readonly service: string,
   ) {
-    super(`No Keychain item "${service}" for ${profileLabel(profile)}`);
+    super(`No Keychain item "${service}" for ${label}`);
   }
 
   /** What the owner has to do, as the question of a `needs-access` Run. */
   get question(): string {
-    return `The Keychain has no item "${this.service}" (needed for ${profileLabel(this.profile)}). Run: security add-generic-password -s ${this.service} -a "$USER" -w  (type the secret at the prompt), then re-run.`;
+    return `The Keychain has no item "${this.service}" (needed for ${this.label}). Run: security add-generic-password -s ${this.service} -a "$USER" -w  (type the secret at the prompt), then re-run.`;
   }
 }
 
@@ -47,6 +47,20 @@ const isItemNotFound = (error: unknown): boolean => {
   return code === 44 || (typeof stderr === 'string' && /could not be found/i.test(stderr));
 };
 
+/** Reads one Keychain item. A missing item is a `MissingCredentialError`; other failures are not. */
+const readKeychain = async (label: string, service: string, exec: Exec): Promise<string> => {
+  let stdout: string;
+  try {
+    ({ stdout } = await exec('security', ['find-generic-password', '-s', service, '-w']));
+  } catch (error) {
+    if (isItemNotFound(error)) throw new MissingCredentialError(label, service);
+    throw new Error(`Could not read the Keychain item "${service}"`);
+  }
+  const secret = stdout.trim();
+  if (!secret) throw new MissingCredentialError(label, service);
+  return secret;
+};
+
 /**
  * Reads the profile's secret from the Keychain and returns it as the env the agent needs.
  * A missing item is a `MissingCredentialError`; any other failure (locked keychain, no `security`)
@@ -58,16 +72,22 @@ export const resolveCredentials = async (
   exec: Exec,
 ): Promise<Record<string, string>> => {
   const { service, envVar } = credentialFor(profile);
-  let stdout: string;
-  try {
-    ({ stdout } = await exec('security', ['find-generic-password', '-s', service, '-w']));
-  } catch (error) {
-    if (isItemNotFound(error)) throw new MissingCredentialError(profile, service);
-    throw new Error(`Could not read the Keychain item "${service}"`);
+  return { [envVar]: await readKeychain(profileLabel(profile), service, exec) };
+};
+
+/** Keychain services of the Jira credentials, and the env var the Jira adapter reads each from. */
+const JIRA_CREDENTIALS = [
+  { service: 'fractory.jira.email', envVar: 'JIRA_EMAIL' },
+  { service: 'fractory.jira.token', envVar: 'JIRA_API_TOKEN' },
+] as const;
+
+/** Reads the Jira credentials from the Keychain as the env the Jira adapter is given. */
+export const resolveJiraCredentials = async (exec: Exec): Promise<Record<string, string>> => {
+  const env: Record<string, string> = {};
+  for (const { service, envVar } of JIRA_CREDENTIALS) {
+    env[envVar] = await readKeychain('Jira', service, exec);
   }
-  const secret = stdout.trim();
-  if (!secret) throw new MissingCredentialError(profile, service);
-  return { [envVar]: secret };
+  return env;
 };
 
 /** Keys of a dotenv file that are agent credentials (defined at all, even empty). */
