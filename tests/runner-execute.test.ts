@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { type RepoConfig, RepoConfigSchema } from '../src/contracts/repo-config.ts';
 import {
@@ -1647,5 +1647,76 @@ describe('isIdleTimeout', () => {
     expect(isIdleTimeout(new Error('kaboom'))).toBe(false);
     expect(isIdleTimeout(undefined)).toBe(false);
     expect(isIdleTimeout('Agent idle for 600 seconds')).toBe(false);
+  });
+});
+
+describe('executeRun pull request template', () => {
+  const filled = '## What\n\nFilled in\n\n- [x] Tests';
+  const withBody = `<result>${JSON.stringify({ outcome: 'done', summary: 'Added it', pullRequestBody: filled })}</result>`;
+  const prCreate = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.calls.find((c) => c.args.slice(0, 2).join(' ') === 'pr create');
+  const bodyOf = (t: Awaited<ReturnType<typeof setup>>) => {
+    const args = prCreate(t)?.args ?? [];
+    return args[args.indexOf('--body') + 1];
+  };
+  const put = async (t: Awaited<ReturnType<typeof setup>>, path: string, text: string) => {
+    await mkdir(dirname(join(t.dir, 'wt', path)), { recursive: true });
+    await writeFile(join(t.dir, 'wt', path), text);
+  };
+
+  it('gives the template to the worker and opens the PR with the body it returns', async () => {
+    const t = await setup({ stdout: withBody });
+    await put(t, '.github/pull_request_template.md', '## What\n\n- [ ] Tests');
+    expect((await executeRun('run1', t.deps)).status).toBe('done');
+    const prompt = t.agentRequests[0]?.prompt ?? '';
+    expect(prompt).toContain(
+      '<pull-request-template>\n## What\n\n- [ ] Tests\n</pull-request-template>',
+    );
+    expect(prompt.indexOf('<pull-request-template>')).toBeLessThan(
+      prompt.indexOf('## How to finish'),
+    );
+    expect(bodyOf(t)).toBe(filled);
+  });
+
+  it("keeps today's body, and no template in the prompt, for a repository without one", async () => {
+    const t = await setup({ stdout: withBody });
+    expect((await executeRun('run1', t.deps)).status).toBe('done');
+    expect(t.agentRequests[0]?.prompt).not.toContain('<pull-request-template>');
+    expect(bodyOf(t)).toBe('Ticket: https://github.com/me/repo/issues/1\n\nAdded it');
+  });
+
+  it("falls back to today's body when the agent returns none and still opens the PR", async () => {
+    const t = await setup();
+    await put(t, '.github/pull_request_template.md', 'T');
+    expect((await executeRun('run1', t.deps)).status).toBe('done');
+    expect(bodyOf(t)).toBe('Ticket: https://github.com/me/repo/issues/1\n\nAdded it');
+  });
+
+  it('tries the three paths in order, first match winning', async () => {
+    const t = await setup();
+    await put(t, 'docs/pull_request_template.md', 'DOCS');
+    await put(t, '.github/PULL_REQUEST_TEMPLATE.md', 'UPPER');
+    await executeRun('run1', t.deps);
+    const prompt = t.agentRequests[0]?.prompt ?? '';
+    expect(prompt).toContain('UPPER');
+    expect(prompt).not.toContain('DOCS');
+  });
+
+  it('logs a PULL_REQUEST_TEMPLATE directory and does not use it', async () => {
+    const t = await setup();
+    await put(t, '.github/PULL_REQUEST_TEMPLATE/a.md', 'A');
+    await executeRun('run1', t.deps);
+    expect(t.agentRequests[0]?.prompt).not.toContain('<pull-request-template>');
+    expect(await readFile(t.record.logPath, 'utf8').catch(() => '')).toContain(
+      'holds several templates',
+    );
+  });
+
+  it('checks the body against the outbound policy in Work Mode', async () => {
+    const leaky = `<result>${JSON.stringify({ outcome: 'done', summary: 'Added it', pullRequestBody: 'Written by Claude' })}</result>`;
+    const t = await setup({ mode: 'work', stdout: leaky });
+    await put(t, '.github/pull_request_template.md', 'T');
+    await executeRun('run1', t.deps);
+    expect(bodyOf(t)).not.toMatch(/claude/i);
   });
 });
