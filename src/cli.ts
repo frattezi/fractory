@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { cpus, homedir, totalmem } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   type CreatedTicket,
@@ -21,6 +21,8 @@ import {
 } from './config/index.ts';
 import type { AutomationRunRecord } from './contracts/automation.ts';
 import type { FactoryConfig } from './contracts/factory-config.ts';
+import type { PullRequest } from './contracts/pull-request-snapshot.ts';
+import { PullRequestSnapshotSchema } from './contracts/pull-request-snapshot.ts';
 import {
   type Mode,
   type RepoConfig,
@@ -51,6 +53,7 @@ import { AutomationStore } from './registry/automations.ts';
 import { readHostState } from './registry/host-state.ts';
 import { RunRegistry } from './registry/registry.ts';
 import { ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
+import { type GitFacts, buildReport, renderReportMarkdown } from './report/report.ts';
 import { agentLogPath, runAgent } from './runner/agent.ts';
 import { launchAutomationRun } from './runner/automation.ts';
 import { resolveJiraCredentials } from './runner/credentials.ts';
@@ -208,6 +211,7 @@ const HELP = `Usage: fractory <command>
   config show [repoPath]
   rebuild [repoPath...]
   doctor [repoPath...] [--json]
+  report <ticketRef>... [--json]
   rules [repoPath] [--json]
   errand --repo <path> --prompt-file <path> [--model <id>] [--cwd <dir>] [--name <label>]
          [--max-iterations <n>] [--json]
@@ -688,6 +692,73 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
       args.positionals.map((p) => resolve(env.cwd, p)),
     );
     env.out(renderFindings(findings, { json: args.flags.json === true }));
+  },
+
+  /**
+   * Change report for a feature's Tickets: reads Run records and the Pull Request Snapshot, and
+   * git for the changed files. Calls no tracker and no forge.
+   */
+  async report(args, env) {
+    if (args.positionals.length === 0) throw new Error('report needs one or more Ticket refs');
+    const factory = await loadFactory(env);
+    const runs = await new RunRegistry(factory.registryDir).list();
+    const pullRequests: PullRequest[] = [];
+    const dir = join(dirname(factory.hostStatePath), 'pull-requests');
+    for (const repo of new Set(
+      args.positionals.flatMap((r) => /^github:([^#]+)#/.exec(r)?.[1] ?? []),
+    )) {
+      try {
+        const raw = await readFile(join(dir, `${repo.replace('/', '__')}.json`), 'utf8');
+        pullRequests.push(...PullRequestSnapshotSchema.parse(JSON.parse(raw)).pullRequests);
+      } catch {
+        // No readable snapshot: the pull request's state is reported as unknown.
+      }
+    }
+    const git = async (repo: string, gitArgs: string[]): Promise<string | undefined> => {
+      try {
+        return await env.exec('git', ['-C', repo, ...gitArgs]);
+      } catch {
+        return undefined;
+      }
+    };
+    const lines = (s: string | undefined) => s?.split('\n').filter(Boolean);
+    const facts = new Map<string, GitFacts>();
+    for (const ref of args.positionals) {
+      const latest = runs
+        .filter((r) => r.ticketRef === ref)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .at(-1);
+      if (!latest) continue;
+      const base = latest.baseBranch ?? 'main';
+      const pr = /\/pull\/(\d+)/.exec(latest.prUrl ?? '')?.[1];
+      let mergeCommit: string | undefined;
+      let files: string[] | undefined;
+      if (latest.prState === 'MERGED' && pr) {
+        // Merge and squash commits both carry "(#N)" in their subject.
+        const grep = `--grep=(#${pr})`;
+        mergeCommit = (
+          await git(latest.repoPath, ['log', '-1', '--first-parent', '--format=%H', grep, base])
+        )?.trim();
+        if (mergeCommit) {
+          const show = ['show', '--name-only', '--format=', mergeCommit];
+          files = lines(await git(latest.repoPath, show));
+        }
+      }
+      const diff = ['diff', '--name-only', `${base}...${latest.branch}`];
+      files ??= lines(await git(latest.repoPath, diff));
+      facts.set(ref, { ...(mergeCommit && { mergeCommit }), ...(files && { files }) });
+    }
+    const tickets = buildReport({
+      ticketRefs: args.positionals,
+      runs,
+      pullRequests,
+      git: (ref) => facts.get(ref) ?? {},
+    });
+    env.out(
+      args.flags.json === true
+        ? JSON.stringify(tickets, null, 2)
+        : renderReportMarkdown(tickets).trimEnd(),
+    );
   },
 
   /** What an interactive agent checks before working in a repo: Mode, Runs, hands-off branches. */
