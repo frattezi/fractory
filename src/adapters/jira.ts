@@ -128,18 +128,30 @@ const normalizeTimestamp = (value: string): string => {
 export const createJiraAdapter = (config: JiraConfig, options: AdapterOptions = {}) => {
   const { mode } = options;
   if (!mode) throw new Error('The Jira adapter requires an explicit mode (work or personal)');
-  const env = options.env ?? process.env;
-  const email = env.JIRA_EMAIL;
-  const token = env.JIRA_API_TOKEN;
-  if (!email || !token) {
-    throw new Error('JIRA_EMAIL and JIRA_API_TOKEN must be set in the environment to use Jira');
-  }
-  const authorization = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
+  const basicAuth = (env: Record<string, string | undefined>): string => {
+    const { JIRA_EMAIL: email, JIRA_API_TOKEN: token } = env;
+    if (!email || !token) {
+      throw new Error('JIRA_EMAIL and JIRA_API_TOKEN must be set in the environment to use Jira');
+    }
+    return `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
+  };
+  // Sources are built synchronously, the Keychain is read asynchronously: with `resolveEnv` the
+  // read happens at the first request and a success is kept (a failure is retried next time).
+  let resolved: string | undefined;
+  const authorize = async (): Promise<string> => {
+    if (options.env === undefined && options.resolveEnv && resolved === undefined) {
+      resolved = basicAuth(await options.resolveEnv());
+    }
+    return resolved ?? basicAuth(options.env ?? process.env);
+  };
+  // Without `resolveEnv` the environment is read now, so a missing variable fails at construction.
+  if (options.env !== undefined || !options.resolveEnv) basicAuth(options.env ?? process.env);
   const doFetch = options.fetch ?? fetch;
   const sleep = options.sleep ?? defaultSleep;
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
 
   const request = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+    const authorization = await authorize();
     const response = await withRetry(
       sleep,
       (error) => (error instanceof RetryableError ? error : undefined),

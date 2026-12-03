@@ -62,6 +62,31 @@ const sleep = async () => {};
 const source = (f: FetchFn, extra = {}) =>
   createTicketSource(config, { fetch: f, sleep, env, mode: 'personal', ...extra });
 
+describe('jira adapter credentials from resolveEnv', () => {
+  it('reads them at the first request and sends them as Basic auth', async () => {
+    const f = fakeFetch(() => json(jiraIssue()));
+    const resolveEnv = vi.fn(async () => env);
+    const s = createTicketSource(config, { fetch: f.fetch, sleep, resolveEnv, mode: 'work' });
+    expect(resolveEnv).not.toHaveBeenCalled();
+    await s.get(ref);
+    await s.get(ref);
+    expect(resolveEnv).toHaveBeenCalledTimes(1);
+    expect(f.calls[0]?.headers.Authorization).toBe(
+      `Basic ${Buffer.from('me@acme.com:s3cret').toString('base64')}`,
+    );
+  });
+
+  it('fails with the resolver error and makes no request', async () => {
+    const f = fakeFetch(() => json(jiraIssue()));
+    const resolveEnv = async () => {
+      throw new Error('security add-generic-password -s fractory.jira.token');
+    };
+    const s = createTicketSource(config, { fetch: f.fetch, sleep, resolveEnv, mode: 'work' });
+    await expect(s.get(ref)).rejects.toThrow('security add-generic-password');
+    expect(f.calls).toEqual([]);
+  });
+});
+
 describe('jira adapter', () => {
   it('requires an explicit mode and credentials', () => {
     expect(() => createTicketSource(config, { env })).toThrow('explicit mode');
