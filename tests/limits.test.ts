@@ -291,8 +291,11 @@ describe('setLimits', () => {
     await expect(setLimits(['cpusPerRun=32'], { path, machine })).rejects.toThrow(
       'cpusPerRun=32 is outside its range 0.5..8 (maximum: the core count, 8)',
     );
+    await expect(setLimits(['maxLoadPerCore=1.5'], { path, machine })).rejects.toThrow(
+      'maxLoadPerCore=1.5 is outside its range 0.1..1 (maximum: every core busy)',
+    );
     await expect(setLimits(['maxLoadPerCore=0'], { path, machine })).rejects.toThrow(
-      /range 0\.1\.\.2 .*Nothing was written/,
+      /range 0\.1\.\.1 \(maximum: every core busy\).*Nothing was written/,
     );
     await expect(setLimits(['maxConcurrentRuns=1.5'], { path, machine })).rejects.toThrow(
       /not a whole number; its range is 1\.\.2, a whole number/,

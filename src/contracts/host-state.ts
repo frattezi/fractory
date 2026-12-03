@@ -17,6 +17,7 @@ export const HostStateSchema = z.object({
   heldSince: z.string().datetime().optional(),
   readings: z
     .object({
+      /** How busy the CPU is, 0..1 (`HostLoad.loadPerCore`). */
       loadPerCore: z.number().optional(),
       hostMemoryFreeGb: z.number().optional(),
       dockerMemoryFreeGb: z.number().optional(),

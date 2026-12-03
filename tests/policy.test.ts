@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ResourceLimitsSchema } from '../src/contracts/factory-config.ts';
 import {
   RepoConfigSchema,
@@ -20,7 +20,7 @@ import {
   resolveDependencies,
 } from '../src/policy/dependencies.ts';
 import { OutboundPolicyError, assertOutboundAllowed } from '../src/policy/outbound.ts';
-import { checkResources, readHostLoad } from '../src/policy/resources.ts';
+import { CPU_SAMPLE_MS, checkResources, cpuBusy, readHostLoad } from '../src/policy/resources.ts';
 
 describe('assertOutboundAllowed', () => {
   it('blocks AI-setup mentions in Work Mode', () => {
@@ -128,7 +128,24 @@ describe('host resources', () => {
 });
 
 describe('readHostLoad', () => {
-  const os = { loadavg: () => [5, 4, 3], cores: () => 10, totalmem: () => 16 * 1024 ** 3 };
+  const core = (busy: number, idle: number) => ({ user: busy, nice: 0, sys: 0, idle, irq: 0 });
+  /** Two cores: between the samples one spends 900 of 1000 ms busy, the other 100 of 1000. */
+  const samples = [
+    [core(0, 0), core(0, 0)],
+    [core(900, 100), core(100, 900)],
+  ];
+  const fakeOs = (times: (typeof samples)[number][] = samples) => {
+    let n = 0;
+    return {
+      cpuTimes: () => times[Math.min(n++, times.length - 1)] ?? [],
+      sleep: async () => {},
+      totalmem: () => 16 * 1024 ** 3,
+    };
+  };
+  let os = fakeOs();
+  beforeEach(() => {
+    os = fakeOs();
+  });
   const docker =
     (info: string | Error, stats: string | Error) =>
     async (args: string[]): Promise<string> => {
@@ -186,11 +203,62 @@ describe('readHostLoad', () => {
     expect(load).toEqual({ loadPerCore: 0.5, dockerReachable: true });
     const garbled = await readHostLoad(
       { sysctl: async () => 'abc', docker: docker('nope', 'lots') },
-      os,
+      fakeOs(),
     );
     expect(garbled).toEqual({ loadPerCore: 0.5, dockerReachable: true });
-    const blank = await readHostLoad({ sysctl: async () => '', docker: docker('', '') }, os);
+    const blank = await readHostLoad({ sysctl: async () => '', docker: docker('', '') }, fakeOs());
     expect(blank).toEqual({ loadPerCore: 0.5, dockerReachable: true });
+  });
+
+  it('measures how busy the CPU is over the sample, whatever the load average says', async () => {
+    let slept = 0;
+    const load = await readHostLoad(
+      { sysctl: async () => '50', docker: docker(`${4 * GIB}`, '') },
+      {
+        ...fakeOs([[core(0, 0)], [core(300, 700)]]),
+        sleep: async (ms: number) => {
+          slept = ms;
+        },
+      },
+    );
+    expect(load.loadPerCore).toBeCloseTo(0.3, 5);
+    expect(slept).toBe(CPU_SAMPLE_MS);
+  });
+
+  it('leaves the CPU reading unknown when the CPU cannot be sampled', async () => {
+    const load = await readHostLoad(
+      { sysctl: async () => '50', docker: docker(`${4 * GIB}`, '') },
+      {
+        ...fakeOs(),
+        cpuTimes: () => {
+          throw new Error('no cpus');
+        },
+      },
+    );
+    expect(load).toEqual({ hostMemoryFreeGb: 8, dockerMemoryFreeGb: 4, dockerReachable: true });
+  });
+});
+
+describe('cpuBusy', () => {
+  const core = (busy: number, idle: number, nice = 0, sys = 0, irq = 0) => ({
+    user: busy,
+    nice,
+    sys,
+    idle,
+    irq,
+  });
+
+  it('is busy time over elapsed time across every core', () => {
+    expect(cpuBusy([core(0, 0), core(0, 0)], [core(1000, 0), core(0, 1000)])).toBe(0.5);
+    expect(cpuBusy([core(10, 10)], [core(10, 1010, 0, 0, 0)])).toBe(0);
+    expect(cpuBusy([core(0, 0)], [core(100, 0, 100, 100, 100)])).toBe(1);
+  });
+
+  it('proves nothing when the samples disagree or no time passed', () => {
+    expect(cpuBusy([], [])).toBeUndefined();
+    expect(cpuBusy([core(0, 0)], [core(1, 1), core(1, 1)])).toBeUndefined();
+    expect(cpuBusy([core(5, 5)], [core(5, 5)])).toBeUndefined();
+    expect(cpuBusy([core(0, 100)], [core(200, 50)])).toBeUndefined();
   });
 });
 

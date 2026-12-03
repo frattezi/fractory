@@ -59,7 +59,7 @@ export const LIMIT_RANGES: Record<LimitKey, RangeEntry> = {
     resource: true,
     integer: false,
     min: 0.1,
-    max: () => ({ value: 2, from: 'fixed' }),
+    max: () => ({ value: 1, from: 'every core busy' }),
     dependsOn: [],
   },
   minHostMemoryFreeGb: {
