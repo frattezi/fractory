@@ -9,6 +9,7 @@ import {
   REPO_CONFIG_FILE,
   type RepoConfig,
   RepoConfigSchema,
+  pullRequestIsDraft,
   requiresPrGate,
   requiresTicketGate,
 } from '../contracts/repo-config.ts';
@@ -53,6 +54,7 @@ export const loadRepoConfig = async (repoPath: string): Promise<RepoConfig> => {
 /** The merged RepoConfig plus the two derived Gate decisions, for `fractory config show`. */
 export const describeRepoConfig = (config: RepoConfig) => ({
   ...config,
+  pullRequestDraft: pullRequestIsDraft(config),
   requiresTicketGate: requiresTicketGate(config),
   requiresPrGate: requiresPrGate(config),
   workflow: describeWorkflow(config),

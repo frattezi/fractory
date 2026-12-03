@@ -43,6 +43,31 @@ export const ContextProfileSchema = z.object({
 });
 export type ContextProfile = z.infer<typeof ContextProfileSchema>;
 
+export const PATTERN_PLACEHOLDERS = ['key', 'title', 'slug'] as const;
+
+/** A template with at least one placeholder, every one of them a known name. */
+const PatternSchema = z.string().superRefine((pattern, ctx) => {
+  const names = [...pattern.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1] ?? '');
+  const unknown = names.find((n) => !(PATTERN_PLACEHOLDERS as readonly string[]).includes(n));
+  if (names.length === 0) {
+    ctx.addIssue({ code: 'custom', message: 'pattern must contain at least one placeholder' });
+  } else if (unknown !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `unknown placeholder {${unknown}}; use {key}, {title} or {slug}`,
+    });
+  }
+});
+
+export const ConventionsSchema = z.object({
+  titlePattern: PatternSchema.optional(),
+  branchPattern: PatternSchema.optional(),
+});
+export type Conventions = z.infer<typeof ConventionsSchema>;
+
+/** OpenCode models are named `<provider>/<model>`; Claude models carry no slash. */
+export const isOpenCodeModel = (model: string): boolean => model.includes('/');
+
 export const RepoConfigSchema = z
   .object({
     mode: ModeSchema,
@@ -73,12 +98,24 @@ export const RepoConfigSchema = z
       .default('build'),
     /** `fractory rebuild`: shell commands run in order from the repo root. Absent means none. */
     rebuild: z.array(z.string().min(1)).optional(),
+    /** The model a Run uses when the caller and `FRACTORY_MODEL` name none. Absent keeps the default. */
+    model: z.string().min(1).optional(),
+    /** Title and branch templates over `{key}`, `{title}` and `{slug}`. */
+    conventions: ConventionsSchema.optional(),
+    pullRequest: z.object({ draft: z.boolean().optional() }).optional(),
     /** Named Context Profiles. Absent means none. */
     contextProfiles: z.record(z.string(), ContextProfileSchema).optional(),
     /** Flow name to the name of a profile in `contextProfiles`. Absent means no Flow has one. */
     flowContext: z.record(z.string(), z.string()).optional(),
   })
   .superRefine((config, ctx) => {
+    if (config.mode === 'work' && config.model !== undefined && isOpenCodeModel(config.model)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['model'],
+        message: `model "${config.model}" is an OpenCode model; Work Mode allows Claude only`,
+      });
+    }
     for (const [flow, profile] of Object.entries(config.flowContext ?? {})) {
       if (!config.contextProfiles || !(profile in config.contextProfiles)) {
         ctx.addIssue({
@@ -99,3 +136,7 @@ export const requiresPrGate = (config: RepoConfig): boolean => config.mode === '
 
 export const requiresTicketGate = (config: RepoConfig): boolean =>
   config.mode === 'work' || config.ticketGate;
+
+/** Absent, a pull request opens as a draft in Work Mode and ready for review in Personal Mode. */
+export const pullRequestIsDraft = (config: RepoConfig): boolean =>
+  config.pullRequest?.draft ?? config.mode === 'work';
