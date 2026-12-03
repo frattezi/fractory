@@ -10,7 +10,10 @@ export const FACTORY_HOME = process.env.FRACTORY_HOME ?? join(homedir(), '.fract
  * turns them off. Runs wait in the queue while the host is over a limit.
  */
 export const ResourceLimitsSchema = z.object({
-  /** Hold new Runs while the 1-minute load average per core is above this. */
+  /**
+   * Hold new Runs while the CPU is busier than this: busy CPU time over all CPU time across every
+   * core, sampled over a second (0..1).
+   */
   maxLoadPerCore: z.number().positive().default(0.75),
   /** Hold new Runs while the computer has less free memory than this, in GB. */
   minHostMemoryFreeGb: z.number().min(0).default(2),
