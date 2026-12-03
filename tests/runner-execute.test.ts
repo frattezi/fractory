@@ -673,15 +673,18 @@ describe('executeRun', () => {
     ['personal', undefined, false],
     ['work', false, false],
     ['personal', true, true],
-  ] as const)('opens a %s Mode PR with draft override %s: --draft is %s', async (mode, draft, expected) => {
-    const t = await setup({
-      mode,
-      configExtra: draft === undefined ? {} : { pullRequest: { draft } },
-    });
-    expect((await executeRun('run1', t.deps)).status).toBe('done');
-    const create = t.calls.find((c) => c.args.slice(0, 2).join(' ') === 'pr create');
-    expect(create?.args.includes('--draft')).toBe(expected);
-  });
+  ] as const)(
+    'opens a %s Mode PR with draft override %s: --draft is %s',
+    async (mode, draft, expected) => {
+      const t = await setup({
+        mode,
+        configExtra: draft === undefined ? {} : { pullRequest: { draft } },
+      });
+      expect((await executeRun('run1', t.deps)).status).toBe('done');
+      const create = t.calls.find((c) => c.args.slice(0, 2).join(' ') === 'pr create');
+      expect(create?.args.includes('--draft')).toBe(expected);
+    },
+  );
 
   it('falls back to neutral PR text in Work Mode when the text mentions the AI setup', async () => {
     const t = await setup({

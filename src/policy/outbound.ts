@@ -15,6 +15,9 @@ const WORK_MODE_FORBIDDEN = [
   /\b(ai|llm|coding)[- ]agents?\b/i,
   /\bai[- ](generated|assisted|memory)\b/i,
   /🤖/u,
+  // The factory's document structure: headings, and its nouns where they open a line as a label.
+  /^[ \t]*#{1,6}[ \t]+(spec|what to build|acceptance criteria|blocked by|relations)\b/im,
+  /^[ \t]*(ticket|run|spec)[ \t]*:/im,
 ];
 
 export class OutboundPolicyError extends Error {

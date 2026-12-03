@@ -36,6 +36,25 @@ describe('assertOutboundAllowed', () => {
   });
 });
 
+describe('assertOutboundAllowed: the factory document structure', () => {
+  const headings = ['Spec', 'What to build', 'Acceptance criteria', 'Blocked by', 'Relations'];
+  it.each(headings)('refuses the "## %s" heading in Work Mode, naming it', (h) => {
+    const text = `Intro\n\n## ${h}\n\nbody`;
+    expect(() => assertOutboundAllowed(text, 'work')).toThrow(`## ${h}`);
+    expect(() => assertOutboundAllowed(text, 'personal')).not.toThrow();
+  });
+
+  it.each(['Ticket: 12', 'Run: 3', 'Spec: docs/x.md'])('refuses the label %s', (line) => {
+    expect(() => assertOutboundAllowed(`Hi\n${line}`, 'work')).toThrow(OutboundPolicyError);
+    expect(() => assertOutboundAllowed(`Hi\n${line}`, 'personal')).not.toThrow();
+  });
+
+  it('allows prose with run or spec mid-sentence', () => {
+    const text = 'We run the suite against the spec.\nThe ticket was run twice.\nSpecial run: fine';
+    expect(() => assertOutboundAllowed(text, 'work')).not.toThrow();
+  });
+});
+
 describe('gates', () => {
   const base = { ticketSource: { kind: 'github', repo: 'me/repo' } } as const;
 

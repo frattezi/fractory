@@ -7,10 +7,10 @@ import { ContextProfileError, contextProfileFor, resolveSkills } from '../contex
 import { type AgentKind, profileFor, profileLabel } from '../contracts/agents.ts';
 import { FactoryConfigSchema } from '../contracts/factory-config.ts';
 import {
-  pullRequestIsDraft,
   REPO_CONFIG_FILE,
   type RepoConfig,
   RepoConfigSchema,
+  pullRequestIsDraft,
 } from '../contracts/repo-config.ts';
 import {
   AM_COMMENT_PREFIX,
@@ -911,7 +911,8 @@ class Executor {
       `Work on ${key}`,
       config.mode,
     );
-    const header = `Ticket: ${ticket.url}`;
+    // A "Ticket:" label is the factory's structure, which Work Mode text must not carry.
+    const header = config.mode === 'work' ? ticket.url : `Ticket: ${ticket.url}`;
     // The agent's filled template, or today's body when there is none (or the agent returned none).
     const body = outboundText(
       pullRequestBody?.trim() ? pullRequestBody : `${header}\n\n${summary}`,
