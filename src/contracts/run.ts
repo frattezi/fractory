@@ -286,3 +286,16 @@ export const commentsFilePath = (registryDir: string, runId: string): string =>
 
 /** `commentId` prefix marking a review-comment Trigger that came from Agent Manager. */
 export const AM_COMMENT_PREFIX = 'am:';
+
+/** Failure Kinds an agent can fix; `agent` and `flow` fail the same way again. */
+export const RECOVERABLE_KINDS: readonly FailureKind[] = ['infra', 'publish', 'restack', 'timeout'];
+
+/**
+ * A failed Run on a recoverable kind whose recoveries are not spent: a Recovery Run is, or will
+ * be, on its way (Personal Mode only; Work Mode never recovers).
+ */
+export const isRecoverable = (run: Pick<RunRecord, 'status' | 'failure'>): boolean =>
+  run.status === 'failed' &&
+  run.failure !== undefined &&
+  RECOVERABLE_KINDS.includes(run.failure.kind) &&
+  run.failure.recovery?.spent !== true;

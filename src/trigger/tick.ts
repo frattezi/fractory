@@ -7,7 +7,7 @@ import { type Mode, type RepoConfig, recoveryLimit } from '../contracts/repo-con
 import type { TicketSourceConfig } from '../contracts/repo-config.ts';
 import {
   AM_COMMENT_PREFIX,
-  type FailureKind,
+  RECOVERABLE_KINDS,
   type RunRecord,
   type Trigger,
   answerKey,
@@ -91,8 +91,6 @@ export interface TickSummary {
   };
 }
 
-/** Failure Kinds an agent can fix; `agent` and `flow` fail the same way again. */
-const RECOVERABLE_KINDS: readonly FailureKind[] = ['infra', 'publish', 'restack', 'timeout'];
 
 /**
  * Launch priority, before repositories take turns (`fairLaunchOrder`): what the owner asked for,
