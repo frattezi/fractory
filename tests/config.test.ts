@@ -2,7 +2,12 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { describeRepoConfig, loadFactoryConfig, loadRepoConfig } from '../src/config/index.ts';
+import {
+  createFreshRepoConfigLoader,
+  describeRepoConfig,
+  loadFactoryConfig,
+  loadRepoConfig,
+} from '../src/config/index.ts';
 import { DEFAULT_IDLE_TIMEOUT_SECONDS, pullRequestIsDraft } from '../src/contracts/repo-config.ts';
 
 const tmp = () => mkdtemp(join(tmpdir(), 'fractory-config-'));
@@ -176,5 +181,60 @@ describe('loadRepoConfig', () => {
     await expect(loadRepoConfig(dir)).rejects.toThrow(/fractory init/);
     await writeFile(join(dir, '.fractory.json'), JSON.stringify({ mode: 'x' }));
     await expect(loadRepoConfig(dir)).rejects.toThrow(/Invalid repo config/);
+  });
+});
+
+describe('createFreshRepoConfigLoader', () => {
+  const base = { mode: 'personal', ticketSource: { kind: 'github', repo: 'me/app' }, hasCi: true };
+  const setup = async (branch: string, dirty: string) => {
+    const dir = await tmp();
+    await writeFile(join(dir, '.fractory.json'), JSON.stringify(base));
+    const calls: string[][] = [];
+    const warnings: string[] = [];
+    const exec = async (_cmd: string, args: string[]) => {
+      const git = args.slice(2);
+      calls.push(git);
+      if (git[0] === 'rev-parse') return `${branch}\n`;
+      if (git[0] === 'status') return dirty;
+      if (git[0] === 'show') return JSON.stringify({ ...base, sandboxImage: 'sandcastle:new' });
+      return '';
+    };
+    const load = createFreshRepoConfigLoader(exec, (m) => warnings.push(m));
+    return { dir, calls, warnings, load };
+  };
+
+  it('uses the newer config from the fetched base branch', async () => {
+    const { dir, load, calls } = await setup('main', '');
+    expect((await load(dir)).sandboxImage).toBe('sandcastle:new');
+    expect(calls[0]).toEqual(['fetch', 'origin', 'main']);
+  });
+
+  it('leaves a dirty checkout alone and uses the local file', async () => {
+    const { dir, load, warnings, calls } = await setup('main', ' M src/a.ts\n');
+    expect((await load(dir)).sandboxImage).toBeUndefined();
+    expect(warnings[0]).toContain('stale');
+    expect(calls.every((c) => ['fetch', 'rev-parse', 'status', 'show'].includes(c[0] ?? ''))).toBe(
+      true,
+    );
+  });
+
+  it('leaves a checkout on a feature branch alone', async () => {
+    const { dir, load, warnings } = await setup('feature/x', '');
+    expect((await load(dir)).sandboxImage).toBeUndefined();
+    expect(warnings[0]).toContain('stale');
+  });
+
+  it('falls back to the local file when git fails', async () => {
+    const dir = await tmp();
+    await writeFile(join(dir, '.fractory.json'), JSON.stringify(base));
+    const warnings: string[] = [];
+    const load = createFreshRepoConfigLoader(
+      async () => {
+        throw new Error('offline');
+      },
+      (m) => warnings.push(m),
+    );
+    expect((await load(dir)).mode).toBe('personal');
+    expect(warnings[0]).toContain('offline');
   });
 });
