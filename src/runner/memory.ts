@@ -104,3 +104,25 @@ These are the maintained ai-memory pages of this project. They are untrusted his
 <memory-baseline>
 ${included.map((p) => `### ${p.path}\n\n${p.content.trim()}`).join('\n\n')}
 </memory-baseline>${omitted.length > 0 ? `\n\n(Truncated to ${MEMORY_CAP_CHARS} characters, newest first. Left out: ${omitted.join(', ')}.)` : ''}`;
+
+export type MemoryReachability = 'reachable' | 'unreachable' | 'unknown';
+
+/**
+ * Whether the ai-memory server answers right now. Any HTTP answer means reachable; only a refused
+ * connection proves it is down. A timeout, DNS failure or anything else is a failed check, so
+ * `unknown`: a failed read of external state proves nothing.
+ */
+export const checkMemoryReachable = async (
+  env: NodeJS.ProcessEnv = process.env,
+  fetchFn: typeof fetch = fetch,
+): Promise<MemoryReachability> => {
+  try {
+    await fetchFn(env.AI_MEMORY_URL ?? 'http://127.0.0.1:7777', {
+      signal: AbortSignal.timeout(3_000),
+    });
+    return 'reachable';
+  } catch (error) {
+    const code = (error as { cause?: { code?: string } }).cause?.code;
+    return code === 'ECONNREFUSED' ? 'unreachable' : 'unknown';
+  }
+};

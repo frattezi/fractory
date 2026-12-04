@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { CODER_SKILLS } from '../context/profile.ts';
 import type { HostState } from '../contracts/host-state.ts';
 import type { Mode, RepoConfig } from '../contracts/repo-config.ts';
 import { requiresPrGate, requiresTicketGate } from '../contracts/repo-config.ts';
@@ -8,6 +9,7 @@ import {
   type NeedsHumanReason,
   type RunRecord,
 } from '../contracts/run.ts';
+import type { MemoryReachability } from '../runner/memory.ts';
 import {
   MAX_CONFLICT_FAILURES,
   lastFailure,
@@ -29,6 +31,10 @@ export interface RepoStatus {
   ticketGate?: boolean;
   /** The Context Profile the repository's Flow maps to; absent when it has none. */
   contextProfile?: { name: string; skills: number; rules: number };
+  /** What every Flow Run's worker is given, before the repository's profile adds to it. */
+  coderBaseline?: { skills: number };
+  /** Whether the ai-memory server answers right now; `unknown` when the check itself failed. */
+  memory?: MemoryReachability;
   prGate?: boolean;
   autoMerge?: boolean;
   activeRuns: {
@@ -85,6 +91,8 @@ export const repoStatus = (input: {
   heldTickets?: HostState['heldTickets'];
   /** Run ids with an answer request in the registry dir. The caller reads them; this stays pure. */
   answeredRunIds?: readonly string[];
+  /** The caller checks the server; absent reads as unknown. */
+  memory?: MemoryReachability;
 }): RepoStatus => {
   const repoPath = resolve(input.repoPath);
   const listed = input.factoryRepos.some((r) => resolve(r) === repoPath);
@@ -106,6 +114,8 @@ export const repoStatus = (input: {
   status.ticketGate = requiresTicketGate(config);
   status.prGate = requiresPrGate(config);
   status.autoMerge = config.mode === 'personal';
+  status.coderBaseline = { skills: CODER_SKILLS.length };
+  status.memory = input.memory ?? 'unknown';
   const profileName = config.flowContext?.[config.flow];
   const profile = profileName === undefined ? undefined : config.contextProfiles?.[profileName];
   if (profileName !== undefined && profile) {
@@ -187,6 +197,11 @@ export const formatStatus = (s: RepoStatus): string => {
     `${s.repoPath}: ${s.managed ? 'managed by Fractory' : 'has .fractory.json but is not in ~/.fractory/config.json (no tick runs it)'}`,
     `Mode: ${s.mode}. Ticket Gate ${s.ticketGate ? 'on' : 'off'}, PR Gate ${s.prGate ? 'on' : 'off'}, auto-merge ${s.autoMerge ? 'on' : 'off'}.`,
   ];
+  if (s.coderBaseline) {
+    lines.push(
+      `Coder Baseline: ${s.coderBaseline.skills} skills, ponytail, owner rules, memory pages. ai-memory: ${s.memory ?? 'unknown'}.`,
+    );
+  }
   if (s.contextProfile) {
     const { name, skills, rules } = s.contextProfile;
     lines.push(
