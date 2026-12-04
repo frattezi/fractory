@@ -17,7 +17,7 @@ Take the laziest change that actually works. The `ponytail` skill, inlined after
 
 - You are on the Run's branch. Commit your work there, as new commits (never amend, never force push).
 - Never push to the base branch, `main` or `master`. A pre-push hook refuses it; do not bypass the hook or edit it.
-- In Work Mode, do not add attribution trailers (no `Co-Authored-By`, no "generated with" lines).
+- In Work Mode, do not add attribution trailers (Fractory also turns the agent's own attribution off in its settings; no `Co-Authored-By`, no "generated with" lines).
 - Pushing the branch and opening or updating the PR is done for you after you finish. Do not do it yourself.
 
 ## Work Mode text
