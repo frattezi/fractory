@@ -38,6 +38,8 @@ export const FindingKindSchema = z.enum([
   'tick-stale',
   /** A Ticket has two Runs running or queued at once. */
   'ticket-doubled',
+  /** The repository has no `sandboxImage`, so a Flow Run there is refused. */
+  'no-sandbox-image',
 ]);
 export type FindingKind = z.infer<typeof FindingKindSchema>;
 
