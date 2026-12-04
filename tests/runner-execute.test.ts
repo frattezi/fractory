@@ -222,6 +222,8 @@ const setup = async (options: Setup = {}) => {
     readRules: async () => 'RULES',
     sandcastle,
     lockDir: dir,
+    hostSkillsDir: '/host/skills',
+    pathExists: async (path) => path.startsWith('/host/skills/'),
     transcripts: { index: async () => new Map(), lines: async function* () {} },
   };
   const hookScript = () => readFile(join(gitDir, 'fractory-hooks', 'pre-push'), 'utf8');
@@ -243,41 +245,73 @@ const setup = async (options: Setup = {}) => {
 const pushed = (calls: { file: string; args: string[] }[]) =>
   calls.filter((c) => c.file === 'git' && c.args.includes('push'));
 
+const CODER = [
+  'investigate-first',
+  'lean-build',
+  'ponytail',
+  'safe-refactor',
+  'surgical-patch',
+  'verify-and-stop',
+];
+const mountsOf = (sandbox: unknown) =>
+  (
+    sandbox as {
+      extra?: {
+        mounts?: { hostPath: string; sandboxPath: string; readonly: boolean }[];
+      };
+    }
+  ).extra?.mounts ?? [];
+const skillNames = (sandbox: unknown) =>
+  mountsOf(sandbox)
+    .map((m) => m.sandboxPath)
+    .filter((p) => p.startsWith('~/.claude/skills/'))
+    .map((p) => p.slice('~/.claude/skills/'.length));
+
 describe('executeRun Context Profile skills', () => {
   const profile = {
     contextProfiles: { coder: { skills: ['zeta', 'alpha', 'zeta'] } },
     flowContext: { build: 'coder' },
   };
 
-  it('mounts each skill read-only, repository first, sorted and deduplicated', async () => {
+  it('mounts the coder baseline and the repository .agents/skills with no profile', async () => {
+    const t = await setup();
+    const own = join(t.record.repoPath, '.agents', 'skills', 'mine');
+    await mkdir(own, { recursive: true });
+    await executeRun('run1', {
+      ...t.deps,
+      pathExists: async (path) => path.startsWith('/host/skills/') || path === own,
+    });
+    const mounts = mountsOf(t.agentRequests[0]?.sandbox);
+    expect(skillNames(t.agentRequests[0]?.sandbox)).toEqual([...CODER, 'mine'].sort());
+    expect(mounts.every((m) => m.readonly)).toBe(true);
+    expect(mounts.find((m) => m.sandboxPath.endsWith('/mine'))?.hostPath).toBe(own);
+  });
+
+  it('adds a repository profile to the baseline: sorted, deduplicated, repository first', async () => {
     const t = await setup({ configExtra: profile });
     const repoSkill = join(t.record.repoPath, '.agents', 'skills', 'alpha');
     const result = await executeRun('run1', {
       ...t.deps,
-      hostSkillsDir: '/host/skills',
-      pathExists: async (path) =>
-        [repoSkill, '/host/skills/alpha', '/host/skills/zeta'].includes(path),
+      pathExists: async (path) => path.startsWith('/host/skills/') || path === repoSkill,
     });
     expect(result.status).not.toBe('needs-human');
-    expect(t.agentRequests[0]?.sandbox).toMatchObject({
-      extra: {
-        mounts: [
-          { hostPath: repoSkill, sandboxPath: '~/.claude/skills/alpha', readonly: true },
-          { hostPath: '/host/skills/zeta', sandboxPath: '~/.claude/skills/zeta', readonly: true },
-        ],
-      },
-    });
+    const mounts = mountsOf(t.agentRequests[0]?.sandbox);
+    expect(skillNames(t.agentRequests[0]?.sandbox)).toEqual([...CODER, 'alpha', 'zeta'].sort());
+    expect(mounts.find((m) => m.sandboxPath.endsWith('/alpha'))?.hostPath).toBe(repoSkill);
+    expect(mounts.find((m) => m.sandboxPath.endsWith('/zeta'))?.hostPath).toBe('/host/skills/zeta');
   });
 
   it('stops needing access, naming the skill and both paths, before any agent starts', async () => {
     const t = await setup({ configExtra: profile });
     const result = await executeRun('run1', {
       ...t.deps,
-      hostSkillsDir: '/host/skills',
-      pathExists: async (path) => path === '/host/skills/alpha',
+      pathExists: async (path) => path.startsWith('/host/skills/') && !path.endsWith('/zeta'),
     });
     expect(result.status).toBe('needs-human');
-    expect(result.result).toMatchObject({ outcome: 'needs-human', reason: 'needs-access' });
+    expect(result.result).toMatchObject({
+      outcome: 'needs-human',
+      reason: 'needs-access',
+    });
     const question = (result.result as { question: string }).question;
     expect(question).toContain('"zeta"');
     expect(question).toContain('/host/skills/zeta');
@@ -286,10 +320,30 @@ describe('executeRun Context Profile skills', () => {
     expect(t.worktreeRequests).toHaveLength(0);
   });
 
-  it('mounts nothing for a Flow without a profile', async () => {
-    const t = await setup();
+  it('gives ctx.equip(name) that profile on the baseline, and ctx.sandbox the Flow default', async () => {
+    const t = await setup({
+      configExtra: {
+        contextProfiles: {
+          coder: { skills: ['zeta'] },
+          review: { skills: ['alpha'] },
+        },
+        flowContext: { build: 'coder' },
+      },
+    });
+    let seen: { dflt: unknown; same: unknown; review: unknown } | undefined;
+    t.deps.loadFlow = flowOf(async (ctx) => {
+      seen = {
+        dflt: skillNames(ctx.sandbox),
+        same: skillNames(ctx.equip().sandbox),
+        review: skillNames(ctx.equip('review').sandbox),
+      };
+      expect(() => ctx.equip('nope')).toThrow(/nope/);
+      return { outcome: 'done', summary: 'ok' };
+    });
     await executeRun('run1', t.deps);
-    expect(t.agentRequests[0]?.sandbox).toMatchObject({ extra: undefined });
+    expect(seen?.dflt).toEqual([...CODER, 'zeta'].sort());
+    expect(seen?.same).toEqual(seen?.dflt);
+    expect(seen?.review).toEqual([...CODER, 'alpha'].sort());
   });
 });
 
@@ -310,7 +364,10 @@ describe('executeRun agent attribution', () => {
   it('leaves Personal Mode without settings', async () => {
     const t = await setup({ mode: 'personal' });
     await executeRun('run1', t.deps);
-    expect(t.agentRequests[0]?.sandbox).toMatchObject({ extra: undefined });
+    expect(skillNames(t.agentRequests[0]?.sandbox)).toEqual([...CODER].sort());
+    expect(mountsOf(t.agentRequests[0]?.sandbox).map((m) => m.sandboxPath)).not.toContain(
+      '~/.claude/settings.json',
+    );
   });
 });
 
@@ -318,24 +375,13 @@ describe("executeRun with Fractory's own .fractory.json", () => {
   it('mounts the fractory skill', async () => {
     const own = JSON.parse(await readFile('.fractory.json', 'utf8')) as Record<string, unknown>;
     const t = await setup({
-      configExtra: { contextProfiles: own.contextProfiles, flowContext: own.flowContext },
-    });
-    await executeRun('run1', {
-      ...t.deps,
-      hostSkillsDir: '/host/skills',
-      pathExists: async (path) => path === '/host/skills/fractory',
-    });
-    expect(t.agentRequests[0]?.sandbox).toMatchObject({
-      extra: {
-        mounts: [
-          {
-            hostPath: '/host/skills/fractory',
-            sandboxPath: '~/.claude/skills/fractory',
-            readonly: true,
-          },
-        ],
+      configExtra: {
+        contextProfiles: own.contextProfiles,
+        flowContext: own.flowContext,
       },
     });
+    await executeRun('run1', t.deps);
+    expect(skillNames(t.agentRequests[0]?.sandbox)).toEqual([...CODER, 'fractory'].sort());
   });
 });
 

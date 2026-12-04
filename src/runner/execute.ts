@@ -4,10 +4,16 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { MountConfig, Worktree } from '@ai-hero/sandcastle';
 import { z } from 'zod';
-import { ContextProfileError, contextProfileFor, resolveSkills } from '../context/profile.ts';
+import {
+  ContextProfileError,
+  equippedProfile,
+  listRepoSkills,
+  resolveSkills,
+} from '../context/profile.ts';
 import { type AgentKind, profileFor, profileLabel } from '../contracts/agents.ts';
 import { FactoryConfigSchema } from '../contracts/factory-config.ts';
 import {
+  type ContextProfile,
   REPO_CONFIG_FILE,
   type RepoConfig,
   RepoConfigSchema,
@@ -1530,34 +1536,51 @@ class Executor {
       const baseSha = await this.git(record.repoPath, 'rev-parse', baseRef).catch(() => '');
       if (baseSha) record = await this.registry.update(record.id, { baseSha });
     }
-    let skillMounts: MountConfig[] = [];
-    try {
-      const contextProfile = contextProfileFor(config, config.flow);
-      if (contextProfile) {
-        skillMounts = await resolveSkills(contextProfile, {
+    // Every profile a Flow may equip, resolved now so `equip` stays synchronous; a failure is kept
+    // for the profile it belongs to and only ends the Run when the Flow asks for that profile.
+    const defaultProfile = config.flowContext?.[config.flow];
+    const profileNames = [
+      ...new Set([defaultProfile, ...Object.keys(config.contextProfiles ?? {})]),
+    ];
+    const equipment = new Map<
+      string | undefined,
+      { profile: ContextProfile; mounts: MountConfig[] } | ContextProfileError
+    >();
+    const repoSkills = await listRepoSkills(record.repoPath);
+    for (const name of profileNames) {
+      try {
+        const profile = equippedProfile(config, config.flow, repoSkills, name);
+        const mounts = await resolveSkills(profile, {
           repoPath: record.repoPath,
           hostSkillsDir: this.deps.hostSkillsDir ?? join(homedir(), '.claude', 'skills'),
           exists: this.deps.pathExists ?? pathExists,
         });
+        equipment.set(name, { profile, mounts });
+      } catch (error) {
+        if (!(error instanceof ContextProfileError)) throw error;
+        equipment.set(name, error);
       }
-    } catch (error) {
-      if (!(error instanceof ContextProfileError)) throw error;
-      await this.log(record, error.message);
-      return this.finish(record.id, {
-        status: 'needs-human',
-        result: {
-          outcome: 'needs-human',
-          reason: 'needs-access',
-          question: error.message,
-        },
-      });
     }
+    const needsAccess = (error: ContextProfileError) =>
+      this.log(record, error.message).then(() =>
+        this.finish(record.id, {
+          status: 'needs-human',
+          result: {
+            outcome: 'needs-human',
+            reason: 'needs-access',
+            question: error.message,
+          },
+        }),
+      );
+    const defaultEquipment = equipment.get(defaultProfile);
+    if (defaultEquipment instanceof ContextProfileError) return needsAccess(defaultEquipment);
+    const extraMounts: MountConfig[] = [];
     if (config.mode === 'work') {
       // Claude Code adds a Co-Authored-By trailer unless its settings turn attribution off.
       const settingsPath = join(dirname(record.logPath), `${record.id}.claude-settings.json`);
       await mkdir(dirname(settingsPath), { recursive: true });
       await writeFile(settingsPath, JSON.stringify(WORK_MODE_CLAUDE_SETTINGS));
-      skillMounts.push({
+      extraMounts.push({
         hostPath: settingsPath,
         sandboxPath: '~/.claude/settings.json',
         readonly: true,
@@ -1569,31 +1592,29 @@ class Executor {
       branch: record.branch,
       baseRef,
     });
-    const profileRules: { path: string; content: string }[] = [];
-    try {
-      const contextProfile = contextProfileFor(config, config.flow);
-      for (const path of contextProfile?.rules ?? []) {
-        const full = join(worktree.worktreePath, path);
-        const content = await readFile(full, 'utf8').catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
-          throw new ContextProfileError(
-            `The Context Profile names the rules file "${path}", but ${full} does not exist in the worktree. Add it to the repository.`,
-          );
-        });
-        profileRules.push({ path, content });
+    const rulesOf = new Map<string | undefined, { path: string; content: string }[]>();
+    for (const [name, found] of equipment) {
+      if (found instanceof ContextProfileError) continue;
+      const rules: { path: string; content: string }[] = [];
+      try {
+        for (const path of found.profile.rules) {
+          const full = join(worktree.worktreePath, path);
+          const content = await readFile(full, 'utf8').catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+            throw new ContextProfileError(
+              `The Context Profile names the rules file "${path}", but ${full} does not exist in the worktree. Add it to the repository.`,
+            );
+          });
+          rules.push({ path, content });
+        }
+        rulesOf.set(name, rules);
+      } catch (error) {
+        if (!(error instanceof ContextProfileError)) throw error;
+        equipment.set(name, error);
       }
-    } catch (error) {
-      if (!(error instanceof ContextProfileError)) throw error;
-      await this.log(record, error.message);
-      return this.finish(record.id, {
-        status: 'needs-human',
-        result: {
-          outcome: 'needs-human',
-          reason: 'needs-access',
-          question: error.message,
-        },
-      });
     }
+    const defaultFailed = equipment.get(defaultProfile);
+    if (defaultFailed instanceof ContextProfileError) return needsAccess(defaultFailed);
     const pullRequestTemplate = await findPullRequestTemplate(worktree.worktreePath, (line) =>
       this.log(record, line),
     );
@@ -1662,6 +1683,33 @@ class Executor {
       rebase: RebaseInProgress | undefined,
       maxIterations: number,
     ): Promise<RunResult> => {
+      // The sandbox and prompt builder of one profile on the Coder Baseline; a stacked Run's
+      // prompt says where it stands, whatever the flow passes.
+      const equip = (name?: string) => {
+        const key = name ?? defaultProfile;
+        const found = equipment.get(key);
+        if (found === undefined) {
+          throw new ContextProfileError(
+            `The Flow asked for Context Profile "${name}", which is not declared in contextProfiles`,
+          );
+        }
+        if (found instanceof ContextProfileError) throw found;
+        const profileRules = rulesOf.get(key) ?? [];
+        const mounts = [...found.mounts, ...extraMounts];
+        return {
+          sandbox: sandcastle.sandbox(config.sandboxImage, this.deps.cpus, {
+            mounts,
+          }),
+          buildPrompt: ((input) =>
+            buildPrompt({
+              ...input,
+              stack: input.stack ?? stack,
+              rebase: input.rebase ?? rebase,
+              profileRules: input.profileRules ?? profileRules,
+              pullRequestTemplate: input.pullRequestTemplate ?? pullRequestTemplate,
+            })) as typeof buildPrompt,
+        };
+      };
       let flowResult: unknown;
       try {
         flowResult = await flow({
@@ -1670,28 +1718,13 @@ class Executor {
           followUp,
           rules,
           worktree: tracked,
-          sandbox: sandcastle.sandbox(
-            config.sandboxImage,
-            this.deps.cpus,
-            skillMounts.length > 0 ? { mounts: skillMounts } : undefined,
-          ),
+          ...equip(undefined),
+          equip,
           agents: this.agents(sandcastle, config, usedAgents),
           logPath: record.logPath,
           maxIterations,
           idleTimeoutSeconds: config.idleTimeoutSeconds,
           completionSignal: COMPLETION_SIGNAL,
-          // A stacked Run's prompt says where it stands, whatever the flow passes.
-          buildPrompt:
-            stack || rebase || profileRules.length > 0 || pullRequestTemplate !== undefined
-              ? (input) =>
-                  buildPrompt({
-                    ...input,
-                    stack: input.stack ?? stack,
-                    rebase: input.rebase ?? rebase,
-                    profileRules: input.profileRules ?? profileRules,
-                    pullRequestTemplate: input.pullRequestTemplate ?? pullRequestTemplate,
-                  })
-              : buildPrompt,
           parseRunResult,
           activity: (name) => this.setActivity(record.id, name, flow.steps),
         });
@@ -1712,16 +1745,22 @@ class Executor {
           };
         } else {
           flowResult =
-            error instanceof MissingCredentialError
+            error instanceof ContextProfileError
               ? {
                   outcome: 'needs-human',
                   reason: 'needs-access',
-                  question: error.question,
+                  question: error.message,
                 }
-              : {
-                  outcome: 'failed',
-                  summary: `The flow "${config.flow}" failed: ${message(error)}`,
-                };
+              : error instanceof MissingCredentialError
+                ? {
+                    outcome: 'needs-human',
+                    reason: 'needs-access',
+                    question: error.question,
+                  }
+                : {
+                    outcome: 'failed',
+                    summary: `The flow "${config.flow}" failed: ${message(error)}`,
+                  };
         }
       }
       const validated = RunResultSchema.safeParse(flowResult);
