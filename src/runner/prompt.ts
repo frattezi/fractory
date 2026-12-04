@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { type NeedsHumanReason, type RunResult, RunResultSchema } from '../contracts/run.ts';
 import type { Ticket } from '../contracts/ticket.ts';
+import { type MemoryPage, memorySection } from './memory.ts';
 
 export const RESULT_TAG = 'result';
 /** The model a Run, or `fractory errand`, uses when `FRACTORY_MODEL` and the caller name none. */
@@ -208,6 +209,8 @@ export const buildPrompt = (input: {
   ownerRules?: string | undefined;
   /** The Spec the Ticket names; `content` is undefined when it could not be read. */
   spec?: { path: string; content: string | undefined } | undefined;
+  /** The project's maintained ai-memory pages; left out when undefined or empty. */
+  memory?: { included: readonly MemoryPage[]; omitted: readonly string[] } | undefined;
 }): string =>
   [
     input.rules.trim(),
@@ -215,6 +218,9 @@ export const buildPrompt = (input: {
     ...(input.profileRules ?? []).map(
       ({ path, content }) => `## Rules file: ${path}\n\n${content.trim()}`,
     ),
+    input.memory === undefined || input.memory.included.length === 0
+      ? undefined
+      : memorySection(input.memory.included, input.memory.omitted),
     `## Ticket ${input.ticket.ref}: ${input.ticket.title}
 
 ${input.ticket.url}
