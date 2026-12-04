@@ -1571,6 +1571,20 @@ describe('Restack', () => {
     expect((await restacks(h)).map((r) => r.ticketRef)).toEqual(['github:me/app#5']);
   });
 
+  it('queues no ci-failed follow-up, and records no failure, while no failed job has a log', async () => {
+    const h = await stacked();
+    h.gh.prs.set(
+      PR4,
+      makePr({ number: 4, headRefOid: 'tip-a', statusCheckRollup: [{ state: 'FAILURE' }] }),
+    );
+    h.gh.ciLogMissing = true;
+    const waiting = await tick(h.deps);
+    expect(waiting.queued).toEqual([]);
+    expect(waiting.errors).toBe(0);
+    h.gh.ciLogMissing = false;
+    expect((await tick(h.deps)).queued).toHaveLength(1);
+  });
+
   it('launches a Restack ahead of Runs started by a Ticket becoming Ready', async () => {
     const h = await stacked({ maxConcurrentRuns: 1 });
     await h.registry.write(
