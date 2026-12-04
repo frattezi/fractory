@@ -8,6 +8,7 @@ import type { TicketSource } from '../contracts/ticket.ts';
 import { readBlockers, resolveDependencies } from '../policy/dependencies.ts';
 import { formatHost, latestPerTicket, repoStatus } from '../status/status.ts';
 import { TICK_INTERVAL_SECONDS } from '../trigger/launchd.ts';
+import { stallFindings } from './stall.ts';
 
 /**
  * Everything Doctor reads, injected so tests never touch the machine. Doctor only reads: it
@@ -39,6 +40,8 @@ export interface DoctorReaders {
   diskFreeGb?: () => Promise<number>;
   /** `resources.minDiskFreeGb`; undefined when Host Limits are off. */
   minDiskFreeGb?: number;
+  /** `maxConcurrentRuns`; absent skips the stalled-queue check. */
+  maxConcurrentRuns?: number;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -397,6 +400,15 @@ export const doctor = async (deps: DoctorReaders, only: string[] = []): Promise<
       diskFreeGb,
       minDiskFreeGb: deps.minDiskFreeGb,
     }),
+    ...(deps.maxConcurrentRuns === undefined
+      ? []
+      : stallFindings({
+          runs,
+          host,
+          home: dirname(resolve(deps.factoryConfigPath)),
+          now: deps.now(),
+          maxConcurrentRuns: deps.maxConcurrentRuns,
+        })),
   ];
 };
 

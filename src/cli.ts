@@ -36,6 +36,7 @@ import {
   requiresTicketGate,
 } from './contracts/repo-config.ts';
 import {
+  ACTIVE_STATUSES,
   ANSWER_REQUEST_VERSION,
   AnswerRequestSchema,
   type RunRecord,
@@ -43,7 +44,7 @@ import {
   runKey,
 } from './contracts/run.ts';
 import { type TicketRef, TicketRefSchema, type TicketSource } from './contracts/ticket.ts';
-import { doctor, renderFindings } from './doctor/doctor.ts';
+import { doctor, formatFindings, renderFindings } from './doctor/doctor.ts';
 import { createBranchTip } from './github/branch.ts';
 import { type Exec, defaultExec } from './github/exec.ts';
 import { type Gh, createGh } from './github/gh.ts';
@@ -84,6 +85,7 @@ import {
 import { branchFor, queueRun, readTicketFacts } from './trigger/queue.ts';
 import { type Logger, checkPid, createFileLogger } from './trigger/support.ts';
 import { tick } from './trigger/tick.ts';
+import { watch } from './watch/watch.ts';
 
 export interface CliEnv {
   out: (line: string) => void;
@@ -245,6 +247,7 @@ const HELP = `Usage: fractory <command>
   config show [repoPath]
   rebuild [repoPath...]
   doctor [repoPath...] [--json]
+  watch [--poll <seconds>] [--timeout-min <minutes>]
   report <ticketRef>... [--json]
   rules [repoPath] [--json]
   errand --repo <path> --prompt-file <path> [--model <id>] [--cwd <dir>] [--name <label>]
@@ -319,7 +322,12 @@ const queueManualRun = async (
 ): Promise<RunRecord> => {
   const { repoPath, config } = await findRepoForTicket(env, factory, ref);
   const registry = new RunRegistry(factory.registryDir);
-  const previous = (await registry.list())
+  const runs = await registry.list();
+  const active = runs.find((r) => r.ticketRef === ref && ACTIVE_STATUSES.includes(r.status));
+  if (active) {
+    throw new Error(`${ref} already has Run ${active.id} ${active.status}; wait for it to end.`);
+  }
+  const previous = runs
     .filter((r) => r.ticketRef === ref)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .at(-1);
@@ -738,11 +746,38 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
           ),
         launchdLoaded: () => launchdLoaded(env.launchctl, env.uid),
         diskFreeGb: async () => (await readDisk()).freeGb,
+        maxConcurrentRuns: factory.maxConcurrentRuns,
         ...(factory.resources && { minDiskFreeGb: factory.resources.minDiskFreeGb }),
       },
       args.positionals.map((p) => resolve(env.cwd, p)),
     );
     env.out(renderFindings(findings, { json: args.flags.json === true }));
+  },
+
+  /**
+   * Polls the stall checks and fails, printing the Finding, on the first one that appears. Exits 0
+   * when the timeout passes with nothing stalled.
+   */
+  async watch(args, env) {
+    const factory = await loadFactory(env);
+    const registry = new RunRegistry(factory.registryDir);
+    const timeoutMin = Number(args.flags['timeout-min'] ?? 120);
+    const finding = await watch(
+      {
+        listRuns: () => registry.list(),
+        readHostState: () => readHostState(factory.hostStatePath),
+        home: dirname(resolve(env.factoryConfigPath)),
+        maxConcurrentRuns: factory.maxConcurrentRuns,
+        wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+        now: env.now,
+      },
+      { pollMs: Number(args.flags.poll ?? 60) * 1_000, timeoutMs: timeoutMin * 60_000 },
+    );
+    if (finding) {
+      env.out(formatFindings([finding]));
+      throw new Error(`factory stalled: ${finding.kind}`);
+    }
+    env.out(`No stall in ${timeoutMin} minutes.`);
   },
 
   /**
