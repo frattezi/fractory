@@ -14,6 +14,7 @@ const pr: PullRequest = {
   url: 'https://github.com/me/app/pull/9',
   number: 9,
   title: 'Add thing',
+  updatedAt: '2026-06-01T09:30:00Z',
   authorLogin: 'factory-bot',
   ownerIsAuthor: true,
   reviewRequested: false,
@@ -39,7 +40,7 @@ const sample = {
 describe('PullRequestSnapshotSchema', () => {
   it('parses a recorded sample and keeps optional fields optional', () => {
     expect(PullRequestSnapshotSchema.parse(sample)).toEqual(sample);
-    const { authorLogin: _a, reviewDecision: _r, ...bare } = pr;
+    const { authorLogin: _a, reviewDecision: _r, updatedAt: _u, ...bare } = pr;
     expect(PullRequestSnapshotSchema.safeParse({ ...sample, pullRequests: [bare] }).success).toBe(
       true,
     );

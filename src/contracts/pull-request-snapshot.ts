@@ -20,6 +20,8 @@ export const PullRequestSchema = z.object({
   url: z.string().url(),
   number: z.number().int().positive(),
   title: z.string(),
+  /** The forge's own last-updated time of the pull request; absent when the forge did not give it. */
+  updatedAt: z.string().datetime().optional(),
   authorLogin: z.string().optional(),
   ownerIsAuthor: z.boolean(),
   reviewRequested: z.boolean(),
