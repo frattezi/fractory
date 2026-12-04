@@ -467,6 +467,19 @@ describe('fractory CLI', () => {
     expect(source.statusCalls).toEqual([['github:me/app#5', 'in_progress']]);
   });
 
+  it('run refuses a Ticket with an active Run, and accepts one whose last Run failed', async () => {
+    const { env, registry } = await setup();
+    await registry.write(makeRun({ id: 'old', ticketRef: 'github:me/app#5', status: 'running' }));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await main(['run', 'github:me/app#5'], env)).toBe(1);
+    expect(err.mock.calls.flat().join(' ')).toContain('Run old');
+    err.mockRestore();
+    expect(await registry.list()).toHaveLength(1);
+    await registry.write(makeRun({ id: 'old', ticketRef: 'github:me/app#5', status: 'failed' }));
+    expect(await main(['run', 'github:me/app#5'], env)).toBe(0);
+    expect(await registry.list()).toHaveLength(2);
+  });
+
   it('run rejects a Ticket no configured repo owns', async () => {
     const { env } = await setup();
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -108,6 +108,12 @@ before you start it.
   ordering, its adoption of an existing Run and its stop conditions are tested code.
   It stops at the first Ticket needing the owner, and it waits for merges — it does
   not merge.
+- **`fractory watch [--poll <s>] [--timeout-min <m>]`** — polls for a stalled
+  factory (queued Runs with free slots, an overlong Run, nothing merging, a stale
+  tick, two Runs on one Ticket) and exits non-zero, printing the Finding, on the
+  first one. Whenever the owner asks you to keep the factory running, start it in
+  the background first; do not write a shell watchdog. It reports, you decide.
+  `fractory run` refuses a Ticket that already has a queued or running Run.
 - **`fractory cleanup`** — clear finished Runs' worktrees.
 - **`fractory rebuild [repoPath...]`** — rebuild a repository's sandbox image.
 - **`fractory launchd install|uninstall`** — start or stop the tick itself.
@@ -132,6 +138,11 @@ way you change one:
 Each range is derived from the machine, and `limits set` **refuses** a value outside
 it rather than clamping, so a refusal is information: report the reason it gives
 instead of trying a smaller number. Several keys in one call are applied together.
+
+Before changing a limit, add up the whole host, not only the number the Hold
+names: the Docker VM's memory, the pre-push hooks, CI jobs and other sessions all
+draw on the same machine, and a limit raised against one reading can overload
+another.
 
 Run `fractory limits` first and give the owner the current reading beside the
 limit — "load is 0.4 per core against a ceiling of 2.0" is the sentence that lets
