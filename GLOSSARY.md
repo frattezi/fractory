@@ -132,8 +132,12 @@ Whose subscription pays for and answers for an agent's work: work or personal. I
 The fixed sequence of steps a Run follows to turn a Ticket into a change. Each repository names the Flow it uses.
 
 **Context Profile**:
-The named set of skills and extra rules files a worker starts with, declared in a repository's `.fractory.json` and mapped to a Flow. It decides what a Run's agent knows; a Flow with no profile gets the base rules and nothing else.
+The named set of skills and extra rules files a worker starts with, declared in a repository's `.fractory.json` and mapped to a Flow. It decides what a Run's agent knows, on top of the Coder Baseline; a Flow with no profile gets the baseline alone.
 _Avoid_: context pack, skill set, agent config
+
+**Coder Baseline**:
+The built-in Context Profile, named `coder`, every Flow Run starts with in either Mode: the `ponytail` ladder, the owner's global rules, the project's maintained memory pages, the Spec its Ticket names, ai-memory recall and capture, and the coder skills. A repository's profile adds to it and never replaces it.
+_Avoid_: default profile, base context
 
 **Errand**:
 One agent started on demand outside any Run, on the Account its repository's Mode selects and in a directory the caller names. It carries no Ticket, records nothing, and changes no branch; what it is for belongs to whoever started it.
