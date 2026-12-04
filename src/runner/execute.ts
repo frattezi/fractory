@@ -44,6 +44,7 @@ import { pullRequestTitleFor, queueRun } from '../trigger/queue.ts';
 import { MissingCredentialError, refuseEnvCredentials, resolveCredentials } from './credentials.ts';
 import { type Exec, FRACTORY_ROOT, defaultExec } from './exec.ts';
 import { installPrePushHook } from './hook.ts';
+import { prepareMemoryEquipment } from './memory-equipment.ts';
 import {
   type FetchMemoryPages,
   defaultFetchMemoryPages,
@@ -83,6 +84,8 @@ export interface ExecuteDeps {
   readOwnerRules?: () => Promise<string | undefined>;
   /** Lists the project's ai-memory pages; a rejection means memory is unavailable. */
   fetchMemoryPages?: FetchMemoryPages;
+  /** ai-memory's data directory (token, hooks); defaults to `$AI_MEMORY_HOME` or `~/.ai-memory`. */
+  memoryDataDir?: string;
   pid?: number;
   /** CPU cap for the Run's container (`FactoryConfig.resources.cpusPerRun`); none when unset. */
   cpus?: number;
@@ -574,16 +577,35 @@ class Executor {
     return { remote, repo };
   }
 
+  private async memoryProject(worktreePath: string): Promise<string> {
+    const toml = await readFile(join(worktreePath, '.ai-memory.toml'), 'utf8').catch(
+      () => undefined,
+    );
+    const origin = toml
+      ? undefined
+      : (await this.exec('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })).stdout;
+    const project = memoryProjectOf(toml, origin);
+    if (project === undefined) throw new Error('no ai-memory project for this repository');
+    return project;
+  }
+
+  /** Recall and capture files for the Run; a failure leaves the Run without them, never failed. */
+  private async memoryEquipment(record: RunRecord, worktreePath: string) {
+    try {
+      return await prepareMemoryEquipment({
+        runDir: join(dirname(record.logPath), `${record.id}.ai-memory`),
+        project: await this.memoryProject(worktreePath),
+        ...(this.deps.memoryDataDir !== undefined && { dataDir: this.deps.memoryDataDir }),
+      });
+    } catch {
+      await this.log(record, 'ai-memory recall and capture unavailable; Run goes without them');
+      return undefined;
+    }
+  }
+
   private async memoryBaseline(record: RunRecord, worktreePath: string) {
     try {
-      const toml = await readFile(join(worktreePath, '.ai-memory.toml'), 'utf8').catch(
-        () => undefined,
-      );
-      const origin = toml
-        ? undefined
-        : (await this.exec('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })).stdout;
-      const project = memoryProjectOf(toml, origin);
-      if (project === undefined) throw new Error('no ai-memory project for this repository');
+      const project = await this.memoryProject(worktreePath);
       const pages = await (this.deps.fetchMemoryPages ?? defaultFetchMemoryPages())(project);
       const picked = selectMemory(pages);
       await this.log(
@@ -1298,7 +1320,12 @@ class Executor {
     }
   }
 
-  private agents(sandcastle: SandcastleAdapter, config: RepoConfig, used: Set<string>): FlowAgents {
+  private agents(
+    sandcastle: SandcastleAdapter,
+    config: RepoConfig,
+    used: Set<string>,
+    memoryEnv: Record<string, string> = {},
+  ): FlowAgents {
     const wire = async <O extends { env?: Record<string, string> | undefined }>(
       kind: AgentKind,
       options: O | undefined,
@@ -1309,6 +1336,7 @@ class Executor {
       // Credentials last: a flow cannot override the account.
       const provider = await build({
         ...BASE_AGENT_ENV,
+        ...memoryEnv,
         ...options?.env,
         ...credentials,
       });
@@ -1629,17 +1657,6 @@ class Executor {
       );
     }
     const extraMounts: MountConfig[] = [];
-    if (config.mode === 'work') {
-      // Claude Code adds a Co-Authored-By trailer unless its settings turn attribution off.
-      const settingsPath = join(dirname(record.logPath), `${record.id}.claude-settings.json`);
-      await mkdir(dirname(settingsPath), { recursive: true });
-      await writeFile(settingsPath, JSON.stringify(WORK_MODE_CLAUDE_SETTINGS));
-      extraMounts.push({
-        hostPath: settingsPath,
-        sandboxPath: '~/.claude/settings.json',
-        readonly: true,
-      });
-    }
     const sandcastle = this.deps.sandcastle ?? (await sandcastleAdapter());
     const worktree = await sandcastle.createWorktree({
       repoPath: record.repoPath,
@@ -1691,6 +1708,23 @@ class Executor {
           };
     // Memory is background: an unreachable server or a failed read leaves a gap, never a failure.
     const memory = await this.memoryBaseline(record, worktree.worktreePath);
+    const memoryKit = await this.memoryEquipment(record, worktree.worktreePath);
+    extraMounts.push(...(memoryKit?.mounts ?? []));
+    const settings = {
+      ...(config.mode === 'work' ? WORK_MODE_CLAUDE_SETTINGS : {}),
+      ...memoryKit?.settings,
+    };
+    if (Object.keys(settings).length > 0) {
+      // Claude Code adds a Co-Authored-By trailer unless its settings turn attribution off.
+      const settingsPath = join(dirname(record.logPath), `${record.id}.claude-settings.json`);
+      await mkdir(dirname(settingsPath), { recursive: true });
+      await writeFile(settingsPath, JSON.stringify(settings));
+      extraMounts.push({
+        hostPath: settingsPath,
+        sandboxPath: '~/.claude/settings.json',
+        readonly: true,
+      });
+    }
     const pullRequestTemplate = await findPullRequestTemplate(worktree.worktreePath, (line) =>
       this.log(record, line),
     );
@@ -1799,7 +1833,7 @@ class Executor {
           worktree: tracked,
           ...equip(undefined),
           equip,
-          agents: this.agents(sandcastle, config, usedAgents),
+          agents: this.agents(sandcastle, config, usedAgents, memoryKit?.env),
           logPath: record.logPath,
           maxIterations,
           idleTimeoutSeconds: config.idleTimeoutSeconds,

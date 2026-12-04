@@ -2017,3 +2017,56 @@ describe('memory baseline', () => {
     expect(prompt + log).not.toContain('SECRET-TOKEN');
   });
 });
+
+describe('ai-memory recall and capture', () => {
+  const withDataDir = async (t: Awaited<ReturnType<typeof setup>>) => {
+    const dataDir = join(t.dir, 'ai-memory-data');
+    await mkdir(join(dataDir, 'hooks', 'claude-code'), { recursive: true });
+    await writeFile(join(dataDir, 'token'), 'SECRET-TOKEN\n');
+    await writeFile(join(dataDir, 'hooks', 'claude-code', 'session-start.sh'), '#!/bin/sh\n');
+    t.deps.memoryDataDir = dataDir;
+    return dataDir;
+  };
+
+  it.each(['work', 'personal'] as const)(
+    'mounts hooks, settings, MCP config and marker in %s Mode',
+    async (mode) => {
+      const t = await setup({ mode });
+      const dataDir = await withDataDir(t);
+      await executeRun('run1', t.deps);
+      const mounts = mountsOf(t.agentRequests[0]?.sandbox);
+      const at = (p: string) => mounts.find((m) => m.sandboxPath === p);
+      expect(at('/home/agent/.ai-memory-hooks')).toMatchObject({
+        hostPath: join(dataDir, 'hooks', 'claude-code'),
+        readonly: true,
+      });
+      expect(at('/home/agent/.ai-memory.toml')?.readonly).toBe(true);
+      expect(at('/home/agent/workspace/.mcp.json')?.readonly).toBe(true);
+      const settings = JSON.parse(
+        await readFile(at('~/.claude/settings.json')?.hostPath ?? '', 'utf8'),
+      );
+      expect(settings.hooks.SessionStart[0].hooks[0].command).toContain('session-start.sh');
+      expect(settings.permissions.deny.join()).toContain('delete');
+      expect(Object.keys(settings.attribution ?? {}).length > 0).toBe(mode === 'work');
+      const env = t.providers[0]?.env as Record<string, string>;
+      expect(env.AI_MEMORY_HOOK_URL).toBe('http://host.docker.internal:7777');
+      expect(env.AI_MEMORY_TOKEN).toBe('SECRET-TOKEN');
+      expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1');
+      expect(await readFile(t.record.logPath, 'utf8')).not.toContain('SECRET-TOKEN');
+      for (const m of mounts) {
+        expect(await readFile(m.hostPath, 'utf8').catch(() => '')).not.toContain('SECRET-TOKEN');
+      }
+    },
+  );
+
+  it('goes without when ai-memory has no token, and says so', async () => {
+    const t = await setup({ mode: 'personal' });
+    t.deps.memoryDataDir = join(t.dir, 'missing');
+    await executeRun('run1', t.deps);
+    expect(t.agentRequests).toHaveLength(1);
+    expect(mountsOf(t.agentRequests[0]?.sandbox).map((m) => m.sandboxPath)).not.toContain(
+      '/home/agent/.ai-memory.toml',
+    );
+    expect(await readFile(t.record.logPath, 'utf8')).toContain('recall and capture unavailable');
+  });
+});
