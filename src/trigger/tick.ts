@@ -104,6 +104,7 @@ const launchGroup = (run: RunRecord): number => {
     case 'conflict':
     case 'review-comment':
     case 'restack':
+    case 'hook-refused':
     case 'recovery':
       return 1;
     case 'ticket-ready':

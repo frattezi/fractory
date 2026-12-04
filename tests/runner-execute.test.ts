@@ -63,6 +63,8 @@ interface Setup {
   /** Whether `git ls-remote` finds the base branch on the remote. Default: yes. */
   baseOnRemote?: boolean;
   failOn?: (file: string, args: string[]) => boolean;
+  /** What a `git push` throws, as execFile's error does: with the process's stdout and stderr. */
+  pushError?: { stdout?: string; stderr?: string };
   /** Keychain items present, by service. Default: the Claude items for both accounts. */
   keychain?: Record<string, string>;
   sandcastleEnv?: string;
@@ -106,6 +108,8 @@ const setup = async (options: Setup = {}) => {
   const calls: { file: string; args: string[]; cwd?: string | undefined }[] = [];
   const exec: Exec = async (file, args, opts) => {
     calls.push({ file, args, cwd: opts?.cwd });
+    if (options.pushError && args.includes('push'))
+      throw Object.assign(new Error('Command failed: git push'), options.pushError);
     if (options.failOn?.(file, args)) throw new Error(`${file} ${args[0]} failed`);
     const key = `${file} ${args.join(' ')}`;
     if (file === 'security') {
@@ -125,6 +129,7 @@ const setup = async (options: Setup = {}) => {
         options.remotes ??
           'origin\thttps://github.com/me/repo.git (fetch)\norigin\thttps://github.com/me/repo.git (push)\n',
       );
+    if (key.startsWith('git rev-parse fractory/')) return out('abcdef1234567890');
     if (key.includes('rev-list --count')) return out(options.commitsAhead ?? '2');
     if (key.startsWith('git log'))
       return out(`abc\x1f${options.commitBody ?? 'Add the thing'}\x1e`);
@@ -216,6 +221,7 @@ const setup = async (options: Setup = {}) => {
     loadRepoConfig: async () => config,
     readRules: async () => 'RULES',
     sandcastle,
+    lockDir: dir,
     transcripts: { index: async () => new Map(), lines: async function* () {} },
   };
   const hookScript = () => readFile(join(gitDir, 'fractory-hooks', 'pre-push'), 'utf8');
@@ -1810,5 +1816,66 @@ describe('executeRun pull request template', () => {
     await put(t, '.github/pull_request_template.md', 'T');
     await executeRun('run1', t.deps);
     expect(bodyOf(t)).not.toMatch(/claude/i);
+  });
+});
+
+describe('executeRun when the push fails', () => {
+  const REFUSED = "error: failed to push some refs to 'https://github.com/me/repo.git'";
+  const hookRun = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.registry.list().then((all) => all.filter((r) => r.trigger.kind === 'hook-refused'));
+
+  it('shows what a hook printed on stdout in the log and the summary, and queues one follow-up', async () => {
+    const t = await setup({
+      pushError: { stdout: '1 failed: test_cuts', stderr: `Installed 91 packages\n${REFUSED}` },
+    });
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('failed');
+    expect(record.result).toMatchObject({ outcome: 'failed' });
+    const summary = record.result?.outcome === 'failed' ? record.result.summary : '';
+    expect(summary).toContain('1 failed: test_cuts');
+    expect(await readFile(record.logPath, 'utf8')).toContain('1 failed: test_cuts');
+    const queued = await hookRun(t);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      status: 'queued',
+      branch: 'fractory/1',
+      trigger: { kind: 'hook-refused', runId: 'run1', headSha: 'abcdef1234567890' },
+    });
+  });
+
+  it('gives the follow-up Run the hook output', async () => {
+    const t = await setup({ pushError: { stdout: '1 failed: test_cuts', stderr: REFUSED } });
+    await executeRun('run1', t.deps);
+    const refused = await t.registry.get('run1');
+    const again = await setup({
+      trigger: { kind: 'hook-refused', runId: 'prev', headSha: 'abcdef1234567890' },
+    });
+    await again.registry.write({ ...refused, id: 'prev', key: 'prev' } as RunRecord);
+    await executeRun('run1', again.deps);
+    expect(again.agentRequests[0]?.prompt).toContain('1 failed: test_cuts');
+  });
+
+  it('ends needs-human with the output when the same commit is refused again', async () => {
+    const t = await setup({ pushError: { stdout: 'still failing', stderr: REFUSED } });
+    await executeRun('run1', t.deps);
+    const [followUp] = await hookRun(t);
+    expect(followUp).toBeDefined();
+    await t.registry.update('run1', { status: 'queued' });
+    const second = await executeRun('run1', t.deps);
+    expect(second.status).toBe('needs-human');
+    expect(second.result).toMatchObject({ outcome: 'needs-human', reason: 'budget-exhausted' });
+    expect(JSON.stringify(second.result)).toContain('still failing');
+    expect(await hookRun(t)).toHaveLength(1);
+  });
+
+  it('still fails as before when the remote rejected the push', async () => {
+    const t = await setup({
+      pushError: {
+        stderr: ` ! [rejected]        fractory/1 -> fractory/1 (stale info)\n${REFUSED}`,
+      },
+    });
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('failed');
+    expect(await hookRun(t)).toHaveLength(0);
   });
 });

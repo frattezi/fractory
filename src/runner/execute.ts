@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -33,7 +34,7 @@ import {
 } from '../registry/comments.ts';
 import { RunRegistry } from '../registry/registry.ts';
 import { type TranscriptStore, fileTranscriptStore, measureRun } from '../tokens/tokens.ts';
-import { pullRequestTitleFor } from '../trigger/queue.ts';
+import { pullRequestTitleFor, queueRun } from '../trigger/queue.ts';
 import { MissingCredentialError, refuseEnvCredentials, resolveCredentials } from './credentials.ts';
 import { type Exec, FRACTORY_ROOT, defaultExec } from './exec.ts';
 import { installPrePushHook } from './hook.ts';
@@ -45,7 +46,9 @@ import {
   buildPrompt,
   formatReviewComment,
   parseRunResult,
+  truncateTail,
 } from './prompt.ts';
+import { isHookRefusal, processOutput, withPublishLock } from './push.ts';
 import { remoteFor } from './remote.ts';
 import { sandcastleAdapter } from './sandcastle.ts';
 import { isIdleTimeout, silenceSummary } from './silence.ts';
@@ -73,7 +76,12 @@ export interface ExecuteDeps {
   hostSkillsDir?: string;
   /** Whether a path exists (tests); a read that fails for another reason than absence throws. */
   pathExists?: (path: string) => Promise<boolean>;
+  /** Where the per-repository publish lock lives (tests); the OS temp directory by default. */
+  lockDir?: string;
 }
+
+/** Hook refusals one Ticket's follow-up Runs may chase before the owner is asked. */
+const MAX_HOOK_FOLLOW_UPS = 2;
 
 const GhPrListSchema = z.array(z.object({ url: z.string().url() }));
 const GhRunListSchema = z.array(z.object({ databaseId: z.number().int() }));
@@ -185,6 +193,16 @@ class AlreadyOnBase extends Error {
   constructor(readonly base: string) {
     super(`nothing is left to publish: the change is already on ${base}`);
     this.name = 'AlreadyOnBase';
+  }
+}
+
+/** A pre-push hook refused the push; `output` is everything it printed. */
+class HookRefused extends Error {
+  constructor(
+    readonly output: string,
+    readonly headSha: string,
+  ) {
+    super(`a pre-push hook refused the push:\n${output}`);
   }
 }
 
@@ -386,6 +404,15 @@ class Executor {
     const { trigger } = record;
     const cwd = record.repoPath;
     if (trigger.kind === 'answer') return this.answerFollowUp(record, trigger.runId);
+    if (trigger.kind === 'hook-refused') {
+      const refused = await this.registry.get(trigger.runId).catch(() => undefined);
+      const result = refused?.result;
+      if (!result) await this.log(record, `could not read the hook output of Run ${trigger.runId}`);
+      return {
+        kind: 'hook-refused',
+        output: result?.outcome === 'failed' ? result.summary : undefined,
+      };
+    }
     if (trigger.kind === 'ci-failed') {
       try {
         const list = GhRunListSchema.parse(
@@ -928,6 +955,63 @@ class Executor {
     });
   }
 
+  /**
+   * A refused push is a failed check, not a lost Run: queue a follow-up on the same branch with the
+   * hook's output, unless this commit was refused before or the Ticket spent its follow-ups.
+   */
+  private async hookRefused(
+    record: RunRecord,
+    error: HookRefused,
+    source: TicketSource,
+  ): Promise<RunRecord> {
+    const summary = `Publishing failed: ${error.message}`;
+    await this.log(record, summary);
+    const spent = (await this.registry.list()).filter(
+      (r) => r.ticketRef === record.ticketRef && r.trigger.kind === 'hook-refused',
+    ).length;
+    const queued =
+      spent < MAX_HOOK_FOLLOW_UPS
+        ? await queueRun(
+            {
+              registry: this.registry,
+              factory: { logDir: dirname(record.logPath) },
+              now: () => new Date(),
+              newId: () => randomUUID(),
+            },
+            {
+              ticketRef: record.ticketRef,
+              repoPath: record.repoPath,
+              trigger: { kind: 'hook-refused', runId: record.id, headSha: error.headSha },
+              branch: record.branch,
+              ...(record.ticketTitle === undefined ? {} : { ticketTitle: record.ticketTitle }),
+              ...(record.baseBranch === undefined ? {} : { baseBranch: record.baseBranch }),
+              ...(record.baseSha === undefined ? {} : { baseSha: record.baseSha }),
+              mode: record.mode,
+              flow: record.flow,
+            },
+          )
+        : undefined;
+    if (queued?.created) {
+      await this.log(record, `queued Run ${queued.record.id} to fix what the hook refused`);
+      await source
+        .setStatus(record.ticketRef, 'in_progress')
+        .catch((e) => this.log(record, `could not update the Ticket status: ${message(e)}`));
+      return this.finish(record.id, {
+        status: 'failed',
+        result: { outcome: 'failed', summary },
+        failure: { kind: 'publish' },
+      });
+    }
+    return this.finish(record.id, {
+      status: 'needs-human',
+      result: {
+        outcome: 'needs-human',
+        reason: 'budget-exhausted',
+        question: `The repository's pre-push hook refused ${error.headSha.slice(0, 8)} on ${record.branch} and the follow-up Runs did not get past it. Its output:\n${truncateTail(error.output)}\nWhat should change so the hook passes?`,
+      },
+    });
+  }
+
   /** Push the branch and open the PR, or reuse the open one. Returns the PR url. */
   private async publish(
     queued: RunRecord,
@@ -977,19 +1061,30 @@ class Executor {
       }
     }
 
-    await this.exec(
-      'git',
-      [
-        '-c',
-        `core.hooksPath=${hooksDir}`,
-        'push',
-        ...(lease === undefined ? [] : [`--force-with-lease=${record.branch}:${lease}`]),
-        '--set-upstream',
-        target.remote,
-        record.branch,
-      ],
-      { cwd: worktree },
-    );
+    try {
+      await withPublishLock(
+        record.repoPath,
+        () =>
+          this.exec(
+            'git',
+            [
+              '-c',
+              `core.hooksPath=${hooksDir}`,
+              'push',
+              ...(lease === undefined ? [] : [`--force-with-lease=${record.branch}:${lease}`]),
+              '--set-upstream',
+              target.remote,
+              record.branch,
+            ],
+            { cwd: worktree },
+          ),
+        this.deps.lockDir === undefined ? {} : { dir: this.deps.lockDir },
+      );
+    } catch (error) {
+      const output = processOutput(error);
+      if (!isHookRefusal(output)) throw error;
+      throw new HookRefused(output, await this.git(worktree, 'rev-parse', record.branch));
+    }
 
     const existing = GhPrListSchema.parse(
       JSON.parse(
@@ -1693,6 +1788,9 @@ class Executor {
           error.base,
           target,
         );
+      }
+      if (error instanceof HookRefused) {
+        return this.hookRefused(record, error, source);
       }
       await this.log(record, `publishing failed: ${message(error)}`);
       return this.finish(record.id, {

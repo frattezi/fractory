@@ -32,6 +32,15 @@ export const TriggerSchema = z.discriminatedUnion('kind', [
     fromSha: z.string().min(1),
     tipSha: z.string().min(1),
   }),
+  /**
+   * A repository's pre-push hook refused the push of `headSha` from Run `runId`: fix what its
+   * output (in that Run's summary) names, on the same branch.
+   */
+  z.object({
+    kind: z.literal('hook-refused'),
+    runId: z.string().min(1),
+    headSha: z.string().min(1),
+  }),
   /** Attempt `attempt` at recovering failed Run `runId` (Spec 0011). */
   z.object({ kind: z.literal('recovery'), runId: z.string().min(1), attempt: z.number().int() }),
 ]);
@@ -200,6 +209,8 @@ export const runKey = (ticketRef: string, trigger: Trigger): string => {
       return answerKey(ticketRef, trigger.runId);
     case 'restack':
       return `${ticketRef}:restack:${trigger.tipSha}`;
+    case 'hook-refused':
+      return `${ticketRef}:hook-refused:${trigger.headSha}`;
     case 'recovery':
       return `${ticketRef}:recovery:${trigger.runId}:${trigger.attempt}`;
   }
