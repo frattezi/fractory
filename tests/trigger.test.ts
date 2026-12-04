@@ -700,6 +700,75 @@ describe('resource limits', () => {
     ]);
   });
 
+  describe('repositories take turns', () => {
+    const fair = async (repos: string[]) => {
+      const h = await makeHarness({ repos, maxConcurrentRuns: 20 });
+      h.deps.factory.resources = { ...limits, maxLaunchesPerTick: 20 };
+      h.deps.hostLoad = async () => roomy;
+      return h;
+    };
+    const queuedIn = (
+      h: Awaited<ReturnType<typeof makeHarness>>,
+      id: string,
+      repoPath: string,
+      minute: number,
+      status: 'queued' | 'running' = 'queued',
+    ) => {
+      const createdAt = `2026-05-31T01:${String(minute).padStart(2, '0')}:00.000Z`;
+      return h.registry.write(
+        makeRun({
+          id,
+          repoPath,
+          ticketRef: `github:me/${id}#1`,
+          trigger: { kind: 'ticket-ready' },
+          key: `k-${id}`,
+          status,
+          createdAt,
+          updatedAt: createdAt,
+          ...(status === 'running' && { pid: 4242 }),
+        }),
+      );
+    };
+
+    it('interleaves three repositories with unequal queues', async () => {
+      const h = await fair(['/repo/busy', '/repo/fractory', '/repo/manager']);
+      for (let n = 1; n <= 4; n++) await queuedIn(h, `busy-${n}`, '/repo/busy', n);
+      await queuedIn(h, 'fractory-1', '/repo/fractory', 10);
+      await queuedIn(h, 'fractory-2', '/repo/fractory', 11);
+      await queuedIn(h, 'manager-1', '/repo/manager', 20);
+      await tick(h.deps);
+      expect(h.launched).toEqual([
+        'busy-1',
+        'fractory-1',
+        'manager-1',
+        'busy-2',
+        'fractory-2',
+        'busy-3',
+        'busy-4',
+      ]);
+    });
+
+    it('lets a repository with nothing running go before a busy one', async () => {
+      const h = await fair(['/repo/busy', '/repo/fractory']);
+      h.deps.factory.resources = { ...limits, maxLaunchesPerTick: 1 };
+      h.pids.set(4242, 'alive');
+      await queuedIn(h, 'busy-running', '/repo/busy', 0, 'running');
+      await queuedIn(h, 'busy-1', '/repo/busy', 1);
+      await queuedIn(h, 'fractory-1', '/repo/fractory', 30);
+      await tick(h.deps);
+      expect(h.launched).toEqual(['fractory-1']);
+    });
+
+    it('keeps a single repository in createdAt order', async () => {
+      const h = await fair(['/repo/app']);
+      await queuedIn(h, 'third', '/repo/app', 3);
+      await queuedIn(h, 'first', '/repo/app', 1);
+      await queuedIn(h, 'second', '/repo/app', 2);
+      await tick(h.deps);
+      expect(h.launched).toEqual(['first', 'second', 'third']);
+    });
+  });
+
   describe('host.json', () => {
     const state = async (h: Awaited<ReturnType<typeof makeHarness>>) =>
       JSON.parse(await readFile(h.factory.hostStatePath, 'utf8'));
