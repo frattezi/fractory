@@ -29,6 +29,14 @@ const record = (id: string, overrides: Partial<RunRecord> = {}): RunRecord => ({
 });
 
 describe('RunRegistry', () => {
+  it('drops the activity once the Run is no longer running', async () => {
+    const registry = new RunRegistry(await mkdtemp(join(tmpdir(), 'reg-')));
+    const activity = { name: 'Publishing', since: now };
+    await registry.write(record('a', { status: 'running' }));
+    expect((await registry.update('a', { activity })).activity).toEqual(activity);
+    expect((await registry.update('a', { status: 'done' })).activity).toBeUndefined();
+  });
+
   it('writes, reads, updates and lists records', async () => {
     const registry = new RunRegistry(await mkdtemp(join(tmpdir(), 'reg-')));
     await registry.write(record('a'));

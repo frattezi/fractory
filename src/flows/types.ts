@@ -44,6 +44,11 @@ export interface FlowContext {
   /** Pass as `completionSignal`; the prompt from `buildPrompt` asks the agent to print it. */
   completionSignal: string;
   buildPrompt: typeof buildPrompt;
+  /**
+   * Reports the step the flow is on; it shows in the Run's record until the next call. When the
+   * flow exports `steps` and `name` is one of them, the record carries its position too.
+   */
+  activity(name: string): Promise<void>;
   /** The last valid `<result>` block of the agent's output, or undefined. */
   parseRunResult: typeof parseRunResult;
 }
@@ -52,4 +57,7 @@ export interface FlowContext {
  * A flow decides how agents work on one Ticket and returns the Run's outcome. It never pushes,
  * opens PRs or touches the tracker: Fractory does that from the returned `RunResult`.
  */
-export type Flow = (ctx: FlowContext) => Promise<RunResult>;
+export type Flow = ((ctx: FlowContext) => Promise<RunResult>) & {
+  /** The flow module's ordered `steps` export, set by `loadFlow`. */
+  steps?: string[] | undefined;
+};

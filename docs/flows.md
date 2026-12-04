@@ -31,6 +31,12 @@ type Flow = (ctx: FlowContext) => Promise<RunResult>;
 | `completionSignal` | The string `buildPrompt` tells the agent to print; pass it as `completionSignal` |
 | `buildPrompt(...)` | Rules + Ticket + follow-up + the "how to finish" block (the `<result>` JSON contract) |
 | `parseRunResult(stdout)` | The last valid `<result>` block of the agent's output, or `undefined` |
+| `activity(name)` | Reports the step the flow is on; the Run's record shows it as `activity` until the next call and drops it when the Run ends |
+
+A flow module may also export `steps`, its ordered step names (`export const steps = ['Planning',
+'Building']`). When `activity(name)` gets one of them, the record's `activity` also carries `step`
+(zero-based index) and `steps`. A flow that reports nothing still shows Fractory's own steps
+(preparing the worktree, publishing, restacking).
 
 The return value is a `RunResult` (`src/contracts/run.ts`):
 

@@ -24,6 +24,19 @@ describe('loadFlow', () => {
     expect(typeof (await loadFlow('build'))).toBe('function');
   });
 
+  it('carries the steps a flow module exports', async () => {
+    const dir = await flowsDir({
+      'mine.ts': "export const steps = ['a', 'b']; export default async () => 1;",
+      'plain.ts': 'export default async () => 1;',
+    });
+    expect((await loadFlow('mine', { flowsDir: dir })).steps).toEqual(['a', 'b']);
+    expect((await loadFlow('plain', { flowsDir: dir })).steps).toBeUndefined();
+  });
+
+  it('declares the build flow steps', async () => {
+    expect((await loadFlow('build')).steps?.length).toBeGreaterThan(1);
+  });
+
   it('fails clearly for an unknown flow', async () => {
     const dir = await flowsDir({});
     await expect(loadFlow('nope', { flowsDir: dir })).rejects.toThrow(/Unknown flow "nope"/);
