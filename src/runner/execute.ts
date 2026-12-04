@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { MountConfig, Worktree } from '@ai-hero/sandcastle';
@@ -189,6 +189,12 @@ const rebaseOutcome = (files: string[], stopped: boolean): string =>
 
 /** Thrown by `publish` when its rebase conflicted and was left in progress. */
 /** A `conflict` Run's branch has nothing ahead of the base: its change is already there. */
+/** Claude Code settings for a Work Mode Run: no commit or pull request attribution (`includeCoAuthoredBy` is the legacy key). */
+export const WORK_MODE_CLAUDE_SETTINGS = {
+  attribution: { commit: '', pr: '' },
+  includeCoAuthoredBy: false,
+} as const;
+
 class AlreadyOnBase extends Error {
   constructor(readonly base: string) {
     super(`nothing is left to publish: the change is already on ${base}`);
@@ -1496,6 +1502,17 @@ class Executor {
           reason: 'needs-access',
           question: error.message,
         },
+      });
+    }
+    if (config.mode === 'work') {
+      // Claude Code adds a Co-Authored-By trailer unless its settings turn attribution off.
+      const settingsPath = join(dirname(record.logPath), `${record.id}.claude-settings.json`);
+      await mkdir(dirname(settingsPath), { recursive: true });
+      await writeFile(settingsPath, JSON.stringify(WORK_MODE_CLAUDE_SETTINGS));
+      skillMounts.push({
+        hostPath: settingsPath,
+        sandboxPath: '~/.claude/settings.json',
+        readonly: true,
       });
     }
     const sandcastle = this.deps.sandcastle ?? (await sandcastleAdapter());
