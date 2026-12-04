@@ -12,6 +12,12 @@ import {
   createTicketSource,
 } from './adapters/index.ts';
 import { babysit, formatBabysitSummary } from './babysit/babysit.ts';
+import {
+  type CachePassDeps,
+  cleanCaches,
+  cleanCachesWhenLow,
+  formatCachePass,
+} from './cleanup/caches.ts';
 import { cleanup } from './cleanup/cleanup.ts';
 import {
   describeRepoConfig,
@@ -45,7 +51,7 @@ import { formatLimits, readLimits } from './limits/limits.ts';
 import { type Machine, formatLimitChanges, setLimits } from './limits/set.ts';
 import { type InitOptions, initRepo } from './package/init.ts';
 import { installSkills } from './package/install.ts';
-import { readHostLoad } from './policy/resources.ts';
+import { readDisk, readHostLoad } from './policy/resources.ts';
 import { describeWorkflow, formatWorkflow } from './policy/workflow.ts';
 import { type RunShell, defaultRunShell, rebuild } from './rebuild/rebuild.ts';
 import { listAnswerRequests } from './registry/answers.ts';
@@ -106,7 +112,7 @@ export interface CliEnv {
   now: () => Date;
   newId: () => string;
   /** The core count and total memory that derive the maximum of some limits. */
-  machine: () => Machine;
+  machine: () => Machine | Promise<Machine>;
 }
 
 const realLaunchctl: Launchctl = (args) =>
@@ -152,12 +158,40 @@ export const defaultEnv = (): CliEnv => {
     },
     now: () => new Date(),
     newId: () => randomUUID(),
-    machine: () => ({
+    machine: async () => ({
       cores: cpus().length,
       memoryGb: Math.floor((totalmem() / 1024 ** 3) * 10) / 10,
+      diskGb: await readDisk().then(
+        (d) => Math.floor(d.totalGb * 10) / 10,
+        () => 0,
+      ),
     }),
   };
 };
+
+const cachePassDeps = async (
+  factory: FactoryConfig,
+  registry: RunRegistry,
+  env: CliEnv,
+  log: Logger,
+): Promise<CachePassDeps> => ({
+  repos: factory.repos,
+  runs: await registry.list(),
+  loadRepoConfig,
+  exec: env.exec,
+  hasTool: (tool) =>
+    env.exec('sh', ['-c', `command -v ${tool}`]).then(
+      () => true,
+      () => false,
+    ),
+  pathExists: (path) =>
+    access(path).then(
+      () => true,
+      () => false,
+    ),
+  freeBytes: async () => (await readDisk()).freeGb * 1024 ** 3,
+  log,
+});
 
 export interface CliArgs {
   positionals: string[];
@@ -338,6 +372,12 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
         }),
       afterTick: async () => {
         await cleanup({ factory, registry, gh: env.gh, exec: env.exec, now: env.now, log });
+        if (factory.resources) {
+          await cleanCachesWhenLow(
+            await cachePassDeps(factory, registry, env, log),
+            factory.resources.minDiskFreeGb,
+          );
+        }
       },
     });
     env.out(JSON.stringify(summary));
@@ -353,7 +393,16 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
       now: env.now,
       log: env.makeLogger(factory),
     });
+    const caches = await cleanCaches(
+      await cachePassDeps(
+        factory,
+        new RunRegistry(factory.registryDir),
+        env,
+        env.makeLogger(factory),
+      ),
+    );
     env.out(JSON.stringify(result, null, 2));
+    env.out(formatCachePass(caches));
   },
 
   async runs(_args, env) {
@@ -688,6 +737,8 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
             () => false,
           ),
         launchdLoaded: () => launchdLoaded(env.launchctl, env.uid),
+        diskFreeGb: async () => (await readDisk()).freeGb,
+        ...(factory.resources && { minDiskFreeGb: factory.resources.minDiskFreeGb }),
       },
       args.positionals.map((p) => resolve(env.cwd, p)),
     );
@@ -817,7 +868,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
     if (sub === 'set') {
       const changes = await setLimits(pairs, {
         path: env.factoryConfigPath,
-        machine: env.machine(),
+        machine: await env.machine(),
       });
       env.out(
         args.flags.json === true

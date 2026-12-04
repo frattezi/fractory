@@ -1,4 +1,5 @@
 import { dirname, resolve } from 'node:path';
+import { autoCleanThresholdGb } from '../cleanup/caches.ts';
 import type { Finding } from '../contracts/finding.ts';
 import type { HostState } from '../contracts/host-state.ts';
 import type { RepoConfig } from '../contracts/repo-config.ts';
@@ -34,6 +35,10 @@ export interface DoctorReaders {
   pathExists: (path: string) => Promise<boolean>;
   /** Whether the launchd tick agent is loaded; `undefined` when that could not be told. */
   launchdLoaded: () => Promise<boolean | undefined>;
+  /** Free GB on the factory's disk; absent or rejecting means it could not be read. */
+  diskFreeGb?: () => Promise<number>;
+  /** `resources.minDiskFreeGb`; undefined when Host Limits are off. */
+  minDiskFreeGb?: number;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -290,9 +295,26 @@ const machineFindings = (input: {
   host: HostState | undefined;
   loaded: boolean | undefined;
   now: Date;
+  diskFreeGb: number | undefined;
+  minDiskFreeGb: number | undefined;
 }): Finding[] => {
-  const { home, host } = input;
+  const { home, host, diskFreeGb, minDiskFreeGb } = input;
   const findings: Finding[] = [];
+  if (
+    diskFreeGb !== undefined &&
+    minDiskFreeGb !== undefined &&
+    diskFreeGb < autoCleanThresholdGb(minDiskFreeGb)
+  ) {
+    const below = diskFreeGb < minDiskFreeGb;
+    findings.push({
+      kind: 'disk-low',
+      repoPath: home,
+      severity: below ? 'needs-owner' : 'informational',
+      observed: `${diskFreeGb.toFixed(1)} GB of disk free, ${below ? 'below' : 'close to'} minDiskFreeGb (${minDiskFreeGb} GB)${below ? ': the queue is Held' : ''}.`,
+      remedy:
+        '`fractory cleanup` clears the build, package and Docker caches that Runs fill; the next tick also does it by itself.',
+    });
+  }
   if (host?.held) {
     findings.push({
       kind: 'host-held',
@@ -332,11 +354,12 @@ export const doctor = async (deps: DoctorReaders, only: string[] = []): Promise<
           return repo;
         });
 
-  const [runs, answeredRunIds, host, loaded] = await Promise.all([
+  const [runs, answeredRunIds, host, loaded, diskFreeGb] = await Promise.all([
     deps.listRuns(),
     deps.listAnswerRequests(),
     deps.readHostState().catch(() => undefined),
     deps.launchdLoaded().catch(() => undefined),
+    deps.diskFreeGb?.().catch(() => undefined),
   ]);
   const perRepo = await Promise.all(
     targets.map(async (repo): Promise<Finding[]> => {
@@ -371,6 +394,8 @@ export const doctor = async (deps: DoctorReaders, only: string[] = []): Promise<
       host,
       loaded,
       now: deps.now(),
+      diskFreeGb,
+      minDiskFreeGb: deps.minDiskFreeGb,
     }),
   ];
 };

@@ -66,6 +66,15 @@ describe('readLimits', () => {
         reading: 0.8,
         status: 'holds',
       },
+      {
+        key: 'minDiskFreeGb',
+        label: 'Disk free',
+        unit: 'GB',
+        bound: 'min',
+        limit: 20,
+        reading: null,
+        status: 'unknown',
+      },
     ]);
     expect(report.docker).toEqual({ reachable: true, status: 'ok' });
     const text = formatLimits(report, now);
@@ -81,7 +90,7 @@ describe('readLimits', () => {
       }),
       factory,
     );
-    expect(report.checks.map((c) => c.status)).toEqual(['ok', 'ok', 'unknown']);
+    expect(report.checks.map((c) => c.status)).toEqual(['ok', 'ok', 'unknown', 'unknown']);
     const over = await readLimits(
       readers({ hostLoad: async () => ({ loadPerCore: 0.9, dockerReachable: true }) }),
       factory,
@@ -443,5 +452,21 @@ describe('setLimits', () => {
     const { path, read } = await setup('{ not json');
     await expect(setLimits(['cpusPerRun=2'], { path, machine })).rejects.toThrow('not valid JSON');
     expect(await read()).toBe('{ not json');
+  });
+});
+
+describe('minDiskFreeGb', () => {
+  it('is refused outside 0..the disk size, and set inside it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fractory-limits-disk-'));
+    const path = join(root, 'config.json');
+    await writeFile(path, '{}\n');
+    const machine = { cores: 8, memoryGb: 16, diskGb: 500 };
+    await expect(setLimits(['minDiskFreeGb=501'], { path, machine })).rejects.toThrow(
+      /outside its range 0\.\.500/,
+    );
+    await expect(setLimits(['minDiskFreeGb=-1'], { path, machine })).rejects.toThrow(/outside/);
+    expect(await setLimits(['minDiskFreeGb=40'], { path, machine })).toEqual([
+      { key: 'minDiskFreeGb', from: 20, to: 40 },
+    ]);
   });
 });

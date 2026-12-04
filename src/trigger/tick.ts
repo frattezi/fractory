@@ -830,6 +830,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
           ...(load.dockerMemoryFreeGb !== undefined && {
             dockerMemoryFreeGb: load.dockerMemoryFreeGb,
           }),
+          ...(load.diskFreeGb !== undefined && { diskFreeGb: load.diskFreeGb }),
           dockerReachable: load.dockerReachable !== false,
           checkedAt: deps.now().toISOString(),
         };

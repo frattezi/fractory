@@ -10,7 +10,7 @@ export type CheckStatus = 'ok' | 'holds' | 'unknown' | 'off';
 
 export interface LimitCheck {
   /** The `resources` key the reading is checked against. */
-  key: 'maxLoadPerCore' | 'minHostMemoryFreeGb' | 'minDockerMemoryFreeGb';
+  key: 'maxLoadPerCore' | 'minHostMemoryFreeGb' | 'minDockerMemoryFreeGb' | 'minDiskFreeGb';
   label: string;
   unit: 'per core' | 'GB';
   /** `max`: the reading holds Runs when above the limit; `min`: when below it. */
@@ -112,6 +112,7 @@ export const readLimits = async (
       check('maxLoadPerCore', 'loadPerCore', 'CPU load', 'per core', 'max'),
       check('minHostMemoryFreeGb', 'hostMemoryFreeGb', 'Host memory free', 'GB', 'min'),
       check('minDockerMemoryFreeGb', 'dockerMemoryFreeGb', 'Docker memory free', 'GB', 'min'),
+      check('minDiskFreeGb', 'diskFreeGb', 'Disk free', 'GB', 'min'),
     ],
     docker: {
       reachable: reachable ?? null,

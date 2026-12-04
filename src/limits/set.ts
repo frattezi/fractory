@@ -7,6 +7,7 @@ export const LIMIT_KEYS = [
   'maxLoadPerCore',
   'minHostMemoryFreeGb',
   'minDockerMemoryFreeGb',
+  'minDiskFreeGb',
   'maxLaunchesPerTick',
   'cpusPerRun',
   'maxConcurrentRuns',
@@ -17,6 +18,8 @@ export type LimitKey = (typeof LIMIT_KEYS)[number];
 export interface Machine {
   cores: number;
   memoryGb: number;
+  /** Total size of the disk holding the factory; 0 or absent when it could not be read. */
+  diskGb?: number;
 }
 
 /** A maximum and, in words, where it came from, so a refusal can say why. */
@@ -74,6 +77,16 @@ export const LIMIT_RANGES: Record<LimitKey, RangeEntry> = {
     integer: false,
     min: 0,
     max: memory,
+    dependsOn: [],
+  },
+  minDiskFreeGb: {
+    resource: true,
+    integer: false,
+    min: 0,
+    max: ({ machine }) =>
+      machine.diskGb && machine.diskGb > 0
+        ? { value: machine.diskGb, from: `the disk's total size, ${machine.diskGb} GB` }
+        : undefined,
     dependsOn: [],
   },
   maxLaunchesPerTick: {
