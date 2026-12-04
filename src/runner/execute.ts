@@ -168,6 +168,13 @@ interface LeftRebase {
   lease?: string | undefined;
 }
 
+/**
+ * How a rebase that did not finish ended: a conflict only when git stopped on conflicted files.
+ * Anything else (a dirty worktree, a missing ref) failed before a commit was replayed.
+ */
+const rebaseOutcome = (files: string[], stopped: boolean): string =>
+  stopped ? `conflicts${files.length > 0 ? ` in ${files.join(', ')}` : ''}` : 'failed';
+
 /** Thrown by `publish` when its rebase conflicted and was left in progress. */
 /** A `conflict` Run's branch has nothing ahead of the base: its change is already there. */
 class AlreadyOnBase extends Error {
@@ -649,7 +656,7 @@ class Executor {
       ownCommitsFrom,
     );
     if (conflict) {
-      const summary = `${landed}, and rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) conflicts${conflict.files.length > 0 ? ` in ${conflict.files.join(', ')}` : ''}`;
+      const summary = `${landed}, and rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) ${rebaseOutcome(conflict.files, conflict.rebase !== undefined)}`;
       if (!conflict.rebase) {
         throw new Error(
           `${summary}; the rebase was aborted and ${await this.pushAsItWas(record, worktree, hooksDir, target)}. ${conflict.detail}`,
@@ -804,7 +811,7 @@ class Executor {
     );
     const failed = await this.rebaseOrLeave(record, config, cwd, identity, baseRef, forkPoint);
     if (failed) {
-      const summary = `Bringing ${branch} up to date with ${base} (${tipSha.slice(0, 8)}) conflicts${failed.files.length > 0 ? ` in ${failed.files.join(', ')}` : ''}`;
+      const summary = `Bringing ${branch} up to date with ${base} (${tipSha.slice(0, 8)}) ${rebaseOutcome(failed.files, failed.rebase !== undefined)}`;
       return {
         record,
         conflict: `${summary}; the rebase was aborted, nothing was published and ${branch} is left as it was for the owner. ${failed.detail}`,
@@ -1180,7 +1187,7 @@ class Executor {
         await this.log(record, `could not abort the rebase: ${message(abortError)}`);
       });
       const files = conflicted.split('\n').filter(Boolean);
-      const summary = `Rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) conflicts${files.length > 0 ? ` in ${files.join(', ')}` : ''}; the rebase was aborted and ${branch} is left as it was pushed for the owner. ${message(error)}`;
+      const summary = `Rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) ${rebaseOutcome(files, files.length > 0)}; the rebase was aborted and ${branch} is left as it was pushed for the owner. ${message(error)}`;
       await this.log(record, summary);
       return this.finish(record.id, {
         status: 'failed',
