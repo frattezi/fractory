@@ -293,6 +293,27 @@ describe('executeRun Context Profile skills', () => {
   });
 });
 
+describe('executeRun agent attribution', () => {
+  it('mounts Claude Code settings with attribution off in Work Mode', async () => {
+    const t = await setup({ mode: 'work' });
+    await executeRun('run1', t.deps);
+    const sandbox = t.agentRequests[0]?.sandbox as unknown as {
+      extra?: { mounts?: { hostPath: string; sandboxPath: string }[] };
+    };
+    const mount = sandbox.extra?.mounts?.find((m) => m.sandboxPath === '~/.claude/settings.json');
+    expect(mount).toBeDefined();
+    expect(JSON.parse(await readFile(mount?.hostPath ?? '', 'utf8'))).toEqual({
+      attribution: { commit: '', pr: '' },
+      includeCoAuthoredBy: false,
+    });
+  });
+  it('leaves Personal Mode without settings', async () => {
+    const t = await setup({ mode: 'personal' });
+    await executeRun('run1', t.deps);
+    expect(t.agentRequests[0]?.sandbox).toMatchObject({ extra: undefined });
+  });
+});
+
 describe("executeRun with Fractory's own .fractory.json", () => {
   it('mounts the fractory skill', async () => {
     const own = JSON.parse(await readFile('.fractory.json', 'utf8')) as Record<string, unknown>;
