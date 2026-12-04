@@ -26,8 +26,9 @@ const median = (values: number[]): number => {
 
 /**
  * Findings that say the factory has stopped making progress, from the Run registry and the last
- * tick's host state alone. Pure. Ceiling: a Run's duration counts from its creation, so time spent
- * queued is included; the registry has no separate start time.
+ * tick's host state alone. Pure. A Run's duration counts from `startedAt`. Ceiling: a Run recorded
+ * before that field existed counts its elapsed time from creation (queue time included) and is left
+ * out of the median; it ages out as new Runs finish.
  */
 export const stallFindings = (input: {
   runs: RunRecord[];
@@ -62,11 +63,13 @@ export const stallFindings = (input: {
 
   for (const run of running) {
     const history = runs
-      .filter((r) => r.repoPath === run.repoPath && r.status === 'done' && r.finishedAt)
-      .map((r) => ms(r.finishedAt as string) - ms(r.createdAt));
+      .filter(
+        (r) => r.repoPath === run.repoPath && r.status === 'done' && r.finishedAt && r.startedAt,
+      )
+      .map((r) => ms(r.finishedAt as string) - ms(r.startedAt as string));
     if (history.length < MIN_HISTORY) continue;
     const usual = median(history);
-    const elapsed = now - ms(run.createdAt);
+    const elapsed = now - ms(run.startedAt ?? run.createdAt);
     if (elapsed > Math.max(OVERLONG_FACTOR * usual, OVERLONG_FLOOR_MS)) {
       findings.push({
         kind: 'run-overlong',
