@@ -45,6 +45,16 @@ export interface FlowContext {
   completionSignal: string;
   buildPrompt: typeof buildPrompt;
   /**
+   * The sandbox and prompt builder for one agent call: the Coder Baseline plus the named
+   * repository Context Profile (the Flow's own when `name` is left out). `ctx.sandbox` and
+   * `ctx.buildPrompt` are `ctx.equip()`. Throws when the profile is undeclared or cannot be
+   * resolved; the Run then ends `needs-human` / `needs-access`.
+   */
+  equip(name?: string): {
+    sandbox: SandboxProvider;
+    buildPrompt: typeof buildPrompt;
+  };
+  /**
    * Reports the step the flow is on; it shows in the Run's record until the next call. When the
    * flow exports `steps` and `name` is one of them, the record carries its position too.
    */
