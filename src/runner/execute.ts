@@ -45,6 +45,12 @@ import { MissingCredentialError, refuseEnvCredentials, resolveCredentials } from
 import { type Exec, FRACTORY_ROOT, defaultExec } from './exec.ts';
 import { installPrePushHook } from './hook.ts';
 import {
+  type FetchMemoryPages,
+  defaultFetchMemoryPages,
+  memoryProjectOf,
+  selectMemory,
+} from './memory.ts';
+import {
   BASE_AGENT_ENV,
   COMPLETION_SIGNAL,
   type FollowUp,
@@ -75,6 +81,8 @@ export interface ExecuteDeps {
   readRules?: () => Promise<string>;
   /** The owner's `~/.agents/AGENTS.md`; undefined when the file does not exist. */
   readOwnerRules?: () => Promise<string | undefined>;
+  /** Lists the project's ai-memory pages; a rejection means memory is unavailable. */
+  fetchMemoryPages?: FetchMemoryPages;
   pid?: number;
   /** CPU cap for the Run's container (`FactoryConfig.resources.cpusPerRun`); none when unset. */
   cpus?: number;
@@ -564,6 +572,30 @@ class Executor {
       );
     }
     return { remote, repo };
+  }
+
+  private async memoryBaseline(record: RunRecord, worktreePath: string) {
+    try {
+      const toml = await readFile(join(worktreePath, '.ai-memory.toml'), 'utf8').catch(
+        () => undefined,
+      );
+      const origin = toml
+        ? undefined
+        : (await this.exec('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })).stdout;
+      const project = memoryProjectOf(toml, origin);
+      if (project === undefined) throw new Error('no ai-memory project for this repository');
+      const pages = await (this.deps.fetchMemoryPages ?? defaultFetchMemoryPages())(project);
+      const picked = selectMemory(pages);
+      await this.log(
+        record,
+        `memory baseline (${project}): ${picked.included.map((p) => p.path).join(', ') || 'no pages'}${picked.omitted.length > 0 ? `; left out by the cap: ${picked.omitted.join(', ')}` : ''}`,
+      );
+      return picked;
+    } catch {
+      // The error text is not logged: it could carry request details. A failed read proves nothing.
+      await this.log(record, 'ai-memory unavailable; prompt goes without the memory baseline');
+      return undefined;
+    }
   }
 
   /** `<remote>/<base>` when it can be fetched, otherwise the local base branch. */
@@ -1657,6 +1689,8 @@ class Executor {
               () => undefined,
             ),
           };
+    // Memory is background: an unreachable server or a failed read leaves a gap, never a failure.
+    const memory = await this.memoryBaseline(record, worktree.worktreePath);
     const pullRequestTemplate = await findPullRequestTemplate(worktree.worktreePath, (line) =>
       this.log(record, line),
     );
@@ -1750,6 +1784,7 @@ class Executor {
               profileRules: input.profileRules ?? profileRules,
               ownerRules: input.ownerRules ?? ownerRules,
               spec: input.spec ?? spec,
+              memory: input.memory ?? memory,
               pullRequestTemplate: input.pullRequestTemplate ?? pullRequestTemplate,
             })) as typeof buildPrompt,
         };

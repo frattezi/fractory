@@ -124,6 +124,7 @@ const setup = async (options: Setup = {}) => {
     if (custom !== undefined) return out(custom);
     if (key.includes('--absolute-git-dir')) return out(gitDir);
     if (key.includes('--git-path')) return out('/repo/.git/hooks/pre-push');
+    if (key === 'git remote get-url origin') return out('https://github.com/me/repo.git\n');
     if (key === 'git remote -v')
       return out(
         options.remotes ??
@@ -222,6 +223,9 @@ const setup = async (options: Setup = {}) => {
     loadRepoConfig: async () => config,
     readRules: async () => 'RULES',
     readOwnerRules: async () => undefined,
+    fetchMemoryPages: async () => {
+      throw new Error('no memory in tests');
+    },
     sandcastle,
     lockDir: dir,
     hostSkillsDir: '/host/skills',
@@ -1982,5 +1986,34 @@ describe('specPathOf', () => {
       'docs/specs/0012-a.md',
     );
     expect(specPathOf('no spec here')).toBeUndefined();
+  });
+});
+
+describe('memory baseline', () => {
+  it('puts the pages in the prompt after the owner rules, and logs which', async () => {
+    const t = await setup({});
+    t.deps.readOwnerRules = async () => 'OWNERRULES';
+    t.deps.fetchMemoryPages = async () => [
+      { path: 'gotchas/a.md', content: 'GOTCHA', updatedAt: '2026-01-01' },
+    ];
+    await executeRun('run1', t.deps);
+    const prompt = t.agentRequests[0]?.prompt ?? '';
+    expect(prompt.indexOf('OWNERRULES')).toBeLessThan(prompt.indexOf('<memory-baseline>'));
+    expect(prompt.indexOf('GOTCHA')).toBeLessThan(prompt.indexOf('## Ticket'));
+    expect(await readFile(t.record.logPath, 'utf8')).toContain('gotchas/a.md');
+  });
+
+  it('starts the agent without memory when the server is unreachable, and never logs the token', async () => {
+    const t = await setup({});
+    t.deps.fetchMemoryPages = async () => {
+      throw new Error('connect ECONNREFUSED Bearer SECRET-TOKEN');
+    };
+    await executeRun('run1', t.deps);
+    expect(t.agentRequests).toHaveLength(1);
+    const prompt = t.agentRequests[0]?.prompt ?? '';
+    const log = await readFile(t.record.logPath, 'utf8');
+    expect(prompt).not.toContain('memory-baseline');
+    expect(log).toContain('ai-memory unavailable');
+    expect(prompt + log).not.toContain('SECRET-TOKEN');
   });
 });
