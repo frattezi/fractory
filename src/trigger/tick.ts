@@ -24,6 +24,7 @@ import {
   readBlockers,
   resolveDependencies,
 } from '../policy/dependencies.ts';
+import { fairLaunchOrder } from '../policy/launch-order.ts';
 import { assertOutboundAllowed } from '../policy/outbound.ts';
 import { type HostLoad, checkResources } from '../policy/resources.ts';
 import { mayAutoMerge } from '../policy/workflow.ts';
@@ -90,8 +91,9 @@ export interface TickSummary {
 }
 
 /**
- * Launch priority: what the owner asked for, then follow-ups, Recoveries and Restacks (a stale
- * stack holds back everything above it), then newly Ready Tickets.
+ * Launch priority, before repositories take turns (`fairLaunchOrder`): what the owner asked for,
+ * then follow-ups, Recoveries and Restacks (a stale stack holds back everything above it), then
+ * newly Ready Tickets.
  */
 const launchGroup = (run: RunRecord): number => {
   switch (run.trigger.kind) {
@@ -725,11 +727,18 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
     let running =
       all.filter((r) => r.status === 'running').length +
       automationRuns.filter((r) => r.status === 'running').length;
+    const runningByRepo = new Map<string, number>();
+    for (const r of all) {
+      if (r.status === 'running') {
+        runningByRepo.set(r.repoPath, (runningByRepo.get(r.repoPath) ?? 0) + 1);
+      }
+    }
     const queued: Launchable[] = [
-      ...all
-        .filter((r) => r.status === 'queued' && factory.repos.includes(r.repoPath))
-        .sort((a, b) => launchGroup(a) - launchGroup(b) || byCreatedAt(a, b))
-        .map((run) => ({ kind: 'run' as const, run })),
+      ...fairLaunchOrder(
+        all.filter((r) => r.status === 'queued' && factory.repos.includes(r.repoPath)),
+        launchGroup,
+        runningByRepo,
+      ).map((run) => ({ kind: 'run' as const, run })),
       ...automationRuns
         .filter((r) => r.status === 'queued')
         .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id))
