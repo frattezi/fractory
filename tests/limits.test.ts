@@ -224,6 +224,7 @@ describe('fractory limits', () => {
     });
     const env: CliEnv = {
       out: (l) => out.push(l),
+      checkMemory: async () => 'reachable',
       cwd: root,
       factoryConfigPath: join(root, 'config.json'),
       rootDir: root,
