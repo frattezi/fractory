@@ -289,6 +289,7 @@ describe('fractory CLI', () => {
     expect((await loadFactoryConfig(path)).resources).toEqual({
       maxLoadPerCore: 0.75,
       minHostMemoryFreeGb: 2,
+      maxSwapOutMbPerSec: 20,
       minDockerMemoryFreeGb: 1,
       minDiskFreeGb: 20,
       maxLaunchesPerTick: 1,

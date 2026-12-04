@@ -10,9 +10,14 @@ export type CheckStatus = 'ok' | 'holds' | 'unknown' | 'off';
 
 export interface LimitCheck {
   /** The `resources` key the reading is checked against. */
-  key: 'maxLoadPerCore' | 'minHostMemoryFreeGb' | 'minDockerMemoryFreeGb' | 'minDiskFreeGb';
+  key:
+    | 'maxLoadPerCore'
+    | 'minHostMemoryFreeGb'
+    | 'maxSwapOutMbPerSec'
+    | 'minDockerMemoryFreeGb'
+    | 'minDiskFreeGb';
   label: string;
-  unit: 'per core' | 'GB';
+  unit: 'per core' | 'GB' | 'MB/s';
   /** `max`: the reading holds Runs when above the limit; `min`: when below it. */
   bound: 'max' | 'min';
   /** The configured limit; null when Host Limits are off. */
@@ -113,6 +118,7 @@ export const readLimits = async (
       check('minHostMemoryFreeGb', 'hostMemoryFreeGb', 'Host memory free', 'GB', 'min'),
       check('minDockerMemoryFreeGb', 'dockerMemoryFreeGb', 'Docker memory free', 'GB', 'min'),
       check('minDiskFreeGb', 'diskFreeGb', 'Disk free', 'GB', 'min'),
+      check('maxSwapOutMbPerSec', 'swapOutMbPerSec', 'Host swap-out', 'MB/s', 'max'),
     ],
     docker: {
       reachable: reachable ?? null,
@@ -146,13 +152,12 @@ export const readLimits = async (
 
 const formatValue = (value: number | null, unit: LimitCheck['unit']): string => {
   if (value === null) return 'unknown';
+  if (unit === 'MB/s') return `${value.toFixed(1)} MB/s`;
   return unit === 'GB' ? `${value.toFixed(1)} GB` : `${value.toFixed(2)} per core`;
 };
 
 const formatLimit = (c: LimitCheck): string =>
-  c.limit === null
-    ? 'off'
-    : `${c.bound} ${c.unit === 'GB' ? `${c.limit} GB` : `${c.limit} per core`}`;
+  c.limit === null ? 'off' : `${c.bound} ${c.limit} ${c.unit}`;
 
 const STATUS_TEXT: Record<CheckStatus, string> = {
   ok: 'ok',

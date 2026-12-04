@@ -20,7 +20,15 @@ import {
   resolveDependencies,
 } from '../src/policy/dependencies.ts';
 import { OutboundPolicyError, assertOutboundAllowed } from '../src/policy/outbound.ts';
-import { CPU_SAMPLE_MS, checkResources, cpuBusy, readHostLoad } from '../src/policy/resources.ts';
+import {
+  CPU_SAMPLE_MS,
+  checkResources,
+  cpuBusy,
+  parseProcVm,
+  parseVmStat,
+  readHostLoad,
+  swapOutRate,
+} from '../src/policy/resources.ts';
 
 describe('assertOutboundAllowed', () => {
   it('blocks AI-setup mentions in Work Mode', () => {
@@ -92,6 +100,7 @@ describe('host resources', () => {
     expect(limits).toEqual({
       maxLoadPerCore: 0.75,
       minHostMemoryFreeGb: 2,
+      maxSwapOutMbPerSec: 20,
       minDockerMemoryFreeGb: 1,
       minDiskFreeGb: 20,
       maxLaunchesPerTick: 1,
@@ -116,6 +125,17 @@ describe('host resources', () => {
     expect(
       checkResources({ loadPerCore: 2, hostMemoryFreeGb: 1, dockerMemoryFreeGb: 0.5 }, limits),
     ).toMatchObject({ ok: false, reason: expect.stringMatching(/Docker.*host.*CPU/) });
+  });
+
+  it('holds on swapping whatever is free, and on the free limit when nothing swaps', () => {
+    expect(checkResources({ ...roomy, hostMemoryFreeGb: 5, swapOutMbPerSec: 80 }, limits)).toEqual({
+      ok: false,
+      reason: 'host is swapping: 80 MB/s',
+    });
+    expect(checkResources({ ...roomy, hostMemoryFreeGb: 1.5, swapOutMbPerSec: 0 }, limits)).toEqual(
+      { ok: false, reason: 'host memory 1.5 GB free < 2 GB' },
+    );
+    expect(checkResources({ ...roomy, swapOutMbPerSec: 20 }, limits)).toEqual({ ok: true });
   });
 
   it('holds when Docker is unreachable, but never for an unread value', () => {
@@ -679,5 +699,63 @@ describe('disk free limit', () => {
       },
     });
     expect(broken.diskFreeGb).toBeUndefined();
+  });
+});
+
+describe('memory pressure readings', () => {
+  const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               1000.
+Pages speculative:                        500.
+Pages purgeable:                          1500.
+File-backed pages:                        1000.
+Swapouts:                                 2000.
+`;
+
+  it('reads macOS vm_stat as available memory and swapped-out bytes', () => {
+    expect(parseVmStat(vmStat)).toEqual({
+      availableGb: (4000 * 16384) / 1024 ** 3,
+      swapOutBytes: 2000 * 16384,
+    });
+    expect(parseVmStat('garbage')).toEqual({});
+  });
+
+  it('reads Linux MemAvailable and pswpout', () => {
+    expect(parseProcVm('MemAvailable:    2097152 kB\n', 'pswpout 10\n')).toEqual({
+      availableGb: 2,
+      swapOutBytes: 40960,
+    });
+    expect(parseProcVm('', '')).toEqual({});
+  });
+
+  it('turns two counter readings into MB/s and refuses a counter that went back', () => {
+    expect(swapOutRate(0, 800e6, 10_000)).toBe(80);
+    expect(swapOutRate(5, 4, 1000)).toBeUndefined();
+    expect(swapOutRate(0, 1, 0)).toBeUndefined();
+  });
+
+  it('reads available memory and the swap rate into the load; a failed read leaves them out', async () => {
+    const core = { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 };
+    let n = 0;
+    const base = {
+      cpuTimes: () => [core],
+      sleep: async () => {},
+      totalmem: () => 16 * 1024 ** 3,
+    };
+    const procs = { sysctl: async () => '35', docker: async () => '' };
+    const load = await readHostLoad(procs, {
+      ...base,
+      vm: async () => ({ availableGb: 5, swapOutBytes: n++ * 50e6 }),
+    });
+    expect(load.hostMemoryFreeGb).toBe(5);
+    expect(load.swapOutMbPerSec).toBe(50);
+    const failed = await readHostLoad(procs, {
+      ...base,
+      vm: async () => {
+        throw new Error('vm_stat failed');
+      },
+    });
+    expect(failed.swapOutMbPerSec).toBeUndefined();
+    expect(failed.hostMemoryFreeGb).toBeCloseTo(5.6, 5);
+    expect(checkResources(failed, ResourceLimitsSchema.parse({})).ok).toBe(true);
   });
 });

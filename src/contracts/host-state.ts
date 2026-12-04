@@ -19,7 +19,10 @@ export const HostStateSchema = z.object({
     .object({
       /** How busy the CPU is, 0..1 (`HostLoad.loadPerCore`). */
       loadPerCore: z.number().optional(),
+      /** Memory the system can hand out without swapping, in GB (`HostLoad.hostMemoryFreeGb`). */
       hostMemoryFreeGb: z.number().optional(),
+      /** Swap-out rate over a short sample, in MB/s (`HostLoad.swapOutMbPerSec`). */
+      swapOutMbPerSec: z.number().optional(),
       dockerMemoryFreeGb: z.number().optional(),
       /** Free space on the disk holding the factory, in GB (`HostLoad.diskFreeGb`). */
       diskFreeGb: z.number().optional(),
