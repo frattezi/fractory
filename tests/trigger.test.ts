@@ -5,6 +5,7 @@ import { parseRelations } from '../src/adapters/relations.ts';
 import { ResourceLimitsSchema } from '../src/contracts/factory-config.ts';
 import type { RepoConfig } from '../src/contracts/repo-config.ts';
 import {
+  type RunRecord,
   RunRecordSchema,
   type Trigger,
   answerRequestPath,
@@ -1658,5 +1659,64 @@ describe('Restack', () => {
     await tick(h.deps);
     const run = (await h.registry.list()).find((r) => r.ticketRef === 'github:me/app#5');
     expect(run).toMatchObject({ baseBranch: BELOW, baseSha: 'tip-a' });
+  });
+});
+
+describe('Recovery Runs', () => {
+  const failed = (over: Partial<RunRecord> = {}) =>
+    makeRun({
+      id: 'f1',
+      status: 'failed',
+      failure: { kind: 'publish' },
+      createdAt: '2026-05-31T01:00:00.000Z',
+      updatedAt: '2026-05-31T01:00:00.000Z',
+      ...over,
+    });
+
+  it('starts one Recovery Run per tick in Personal Mode, then marks the limit spent', async () => {
+    const h = await makeHarness({ maxConcurrentRuns: 0 });
+    h.source.tickets.set('github:me/app#1', makeTicket(1, 'in_progress'));
+    await h.registry.write(failed());
+    await tick(h.deps);
+    await tick(h.deps);
+    let runs = await h.registry.list();
+    const first = runs.filter((r) => r.trigger.kind === 'recovery');
+    expect(first.map((r) => r.key)).toEqual(['github:me/app#1:recovery:f1:1']);
+    await h.registry.update(first[0]?.id ?? '', {
+      status: 'failed',
+      failure: { kind: 'infra' },
+      createdAt: '2026-05-31T02:00:00.000Z',
+    });
+    await tick(h.deps);
+    runs = await h.registry.list();
+    const second = runs.find((r) => r.key === `github:me/app#1:recovery:${first[0]?.id}:2`);
+    expect(second).toBeDefined();
+    await h.registry.update(second?.id ?? '', {
+      status: 'failed',
+      failure: { kind: 'infra' },
+      createdAt: '2026-05-31T03:00:00.000Z',
+    });
+    await tick(h.deps);
+    runs = await h.registry.list();
+    expect(runs.filter((r) => r.trigger.kind === 'recovery')).toHaveLength(2);
+    expect((await h.registry.get(second?.id ?? ''))?.failure?.recovery).toEqual({
+      attempt: 2,
+      of: 2,
+      spent: true,
+    });
+    expect((await h.registry.get('f1'))?.failure?.recovery?.spent).toBe(true);
+  });
+
+  it.each([
+    ['Work Mode', workRepo, 'publish'],
+    ['kind agent', personalRepo, 'agent'],
+    ['kind flow', personalRepo, 'flow'],
+    ['a limit of zero', { ...personalRepo, recovery: { maxAttempts: 0 } }, 'publish'],
+  ] as const)('starts none for %s', async (_n, config, kind) => {
+    const h = await makeHarness({ config, maxConcurrentRuns: 0 });
+    h.source.tickets.set('github:me/app#1', makeTicket(1, 'in_progress'));
+    await h.registry.write(failed({ failure: { kind } }));
+    await tick(h.deps);
+    expect((await h.registry.list()).map((r) => r.id)).toEqual(['f1']);
   });
 });

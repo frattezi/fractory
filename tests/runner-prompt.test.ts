@@ -237,3 +237,21 @@ describe('buildPrompt pull request template', () => {
     ).toMatchObject({ pullRequestBody: 'b' });
   });
 });
+
+describe('recovery follow-up', () => {
+  it('carries the failure kind, summary and log tail', () => {
+    const prompt = buildPrompt({
+      rules: 'r',
+      ticket: { ref: 'github:o/r#1', title: 't', url: 'u', body: 'b' } as never,
+      followUp: {
+        kind: 'recovery',
+        failureKind: 'publish',
+        summary: 'push failed',
+        log: 'tail-xyz',
+      },
+    });
+    expect(prompt).toContain('`publish`');
+    expect(prompt).toContain('push failed');
+    expect(prompt).toContain('tail-xyz');
+  });
+});

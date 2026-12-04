@@ -424,6 +424,21 @@ class Executor {
     const { trigger } = record;
     const cwd = record.repoPath;
     if (trigger.kind === 'answer') return this.answerFollowUp(record, trigger.runId);
+    if (trigger.kind === 'recovery') {
+      const failed = await this.registry.get(trigger.runId).catch(() => undefined);
+      const text = failed
+        ? await readFile(failed.logPath, 'utf8').catch(() => undefined)
+        : undefined;
+      if (!failed || text === undefined) {
+        await this.log(record, `could not read the failed Run ${trigger.runId} or its log`);
+      }
+      return {
+        kind: 'recovery',
+        failureKind: failed?.failure?.kind,
+        summary: failed?.result?.outcome === 'failed' ? failed.result.summary : undefined,
+        log: text,
+      };
+    }
     if (trigger.kind === 'hook-refused') {
       const refused = await this.registry.get(trigger.runId).catch(() => undefined);
       const result = refused?.result;

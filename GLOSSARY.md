@@ -47,7 +47,7 @@ A new Run the owner asks for on a Ticket whose latest Run failed or needed a hum
 _Avoid_: retry, restart
 
 **Recovery Run**:
-A follow-up Run the factory starts by itself on a Ticket whose latest Run failed on something an agent can fix: a push, a Restack, a timeout or the machine. It continues on the Ticket's branch with the failure in its prompt. Only Personal Mode starts one, and at most two follow one failure. Unlike a Re-run, the owner never asks for it.
+A follow-up Run the factory starts by itself on a Ticket whose latest Run failed on something an agent can fix: a push, a Restack, a timeout or the machine. It continues on the Ticket's branch with the failure in its prompt. Only Personal Mode starts one, and at most two follow one failure, or the number the repository's optional `recovery.maxAttempts` sets (zero turns them off). Unlike a Re-run, the owner never asks for it.
 _Avoid_: retry, auto re-run, second attempt
 
 **Activity**:
