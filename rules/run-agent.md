@@ -41,7 +41,7 @@ When your prompt carries an owner's answer, it is the owner's decision and it is
 
 ## Learned Facts
 
-Do not write your own memory files. Claude Code's built-in auto-memory is off inside Runs; ai-memory captures Learned Facts automatically. If the owner should adopt a new Rule, say so in your summary instead of editing `AGENTS.md` yourself, unless the Ticket asks for it.
+You can recall: the project's ai-memory is available as an MCP server with read tools only. ai-memory's hooks capture your session as Learned Facts automatically, so never write memory on purpose: no memory files, no memory write tools. Claude Code's built-in auto-memory is off inside Runs. If the owner should adopt a new Rule, say so in your summary instead of editing `AGENTS.md` yourself, unless the Ticket asks for it.
 
 ## Final output: RunResult
 
