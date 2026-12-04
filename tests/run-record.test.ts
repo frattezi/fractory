@@ -10,7 +10,12 @@ describe('Run record', () => {
   it('parses the failure and activity fields at version 1', () => {
     const record = makeRun({
       failure: { kind: 'timeout', recovery: { attempt: 1, of: 2, spent: false } },
-      activity: { name: 'testing', since: '2026-01-01T00:00:00.000Z', step: 1, steps: ['a', 'testing'] },
+      activity: {
+        name: 'testing',
+        since: '2026-01-01T00:00:00.000Z',
+        step: 1,
+        steps: ['a', 'testing'],
+      },
     });
     expect(RunRecordSchema.safeParse(record).success).toBe(true);
   });
