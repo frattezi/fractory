@@ -5,6 +5,8 @@ import type { RunRecord } from '../contracts/run.ts';
 export interface GitFacts {
   mergeCommit?: string;
   files?: string[];
+  /** Which sources failed, e.g. `git and gh`; set only for a field left unknown. */
+  failed?: string;
 }
 
 export interface ReportInput {
@@ -28,6 +30,7 @@ export interface TicketReport {
   pullRequest?: { url: string; state: 'open' | 'merged' | 'closed' | 'unknown'; title?: string };
   mergeCommit?: string;
   files?: string[];
+  failed?: string;
 }
 
 const outcomeOf = (run: RunRecord): string => {
@@ -73,6 +76,7 @@ export const buildReport = (input: ReportInput): TicketReport[] =>
     const facts = input.git(ref, latest);
     if (facts.mergeCommit) entry.mergeCommit = facts.mergeCommit;
     if (facts.files) entry.files = facts.files;
+    if (facts.failed) entry.failed = facts.failed;
     return entry;
   });
 
@@ -90,12 +94,14 @@ export const renderReportMarkdown = (tickets: TicketReport[]): string => {
         : 'Pull request: none',
     );
     if (t.pullRequest?.state === 'merged') {
-      out.push(`Merge commit: ${t.mergeCommit ?? 'unknown'}`);
+      out.push(
+        `Merge commit: ${t.mergeCommit ?? `unknown (${t.failed ?? 'git'} could not be read)`}`,
+      );
     }
     out.push('');
     if (t.runs.length > 0) {
       out.push('Files changed:');
-      if (!t.files) out.push('- unknown (git could not be read)');
+      if (!t.files) out.push(`- unknown (${t.failed ?? 'git'} could not be read)`);
       else if (t.files.length === 0) out.push('- none');
       else for (const f of t.files) out.push(`- ${f}`);
       out.push('');

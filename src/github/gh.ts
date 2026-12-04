@@ -87,6 +87,8 @@ export const feedbackItems = (pr: PrView): ReviewFeedback[] => {
 export interface Gh {
   viewPr(cwd: string, pr: string): Promise<PrView>;
   mergeSquash(cwd: string, pr: string): Promise<void>;
+  /** Merge commit and changed files as the forge records them; works once the branch is deleted. */
+  prMergeFacts(cwd: string, pr: string): Promise<{ mergeCommit?: string; files: string[] }>;
   /** Login of the gh-authenticated user, i.e. the author of the factory's own comments. */
   currentUser(): Promise<string>;
   /** Open pull requests of `repo` (`owner/name`) that `me` authored or was asked to review. */
@@ -177,6 +179,19 @@ export const createGh = (exec: Exec = defaultExec): Gh => ({
       { cwd },
     );
     return PrViewSchema.parse(JSON.parse(stdout));
+  },
+  async prMergeFacts(cwd, pr) {
+    const stdout = await exec('gh', ['pr', 'view', pr, '--json', 'mergeCommit,files'], { cwd });
+    const parsed = z
+      .object({
+        mergeCommit: z.object({ oid: z.string() }).nullish(),
+        files: z.array(z.object({ path: z.string() })),
+      })
+      .parse(JSON.parse(stdout));
+    return {
+      ...(parsed.mergeCommit && { mergeCommit: parsed.mergeCommit.oid }),
+      files: parsed.files.map((f) => f.path),
+    };
   },
   failedCiLog: (cwd, headSha) => loadFailedCiLog((args) => exec('gh', args, { cwd }), headSha),
   async mergeSquash(cwd, pr) {
