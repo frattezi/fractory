@@ -163,6 +163,8 @@ export const RunRecordSchema = z.object({
   agents: z.array(z.string()).optional(),
   /** Host process running the Run, to detect dead Runs. */
   pid: z.number().int().optional(),
+  /** When the host process was launched (the Run left the queue). Optional: still version 1. */
+  startedAt: z.string().datetime().optional(),
   result: RunResultSchema.optional(),
   /**
    * Set when the Run was stopped for printing nothing for `idleTimeoutSeconds`, rather than

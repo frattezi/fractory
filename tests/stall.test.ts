@@ -48,11 +48,23 @@ describe('stallFindings', () => {
       makeRun({
         id: `d${i}`,
         ticketRef: `github:me/app#${10 + i}`,
-        createdAt: ago(600),
+        createdAt: ago(900),
+        startedAt: ago(600),
         finishedAt: ago(580),
       });
-    const slow = makeRun({ id: 's', status: 'running', createdAt: ago(200) });
+    const slow = makeRun({
+      id: 's',
+      status: 'running',
+      createdAt: ago(900),
+      startedAt: ago(200),
+    });
     expect(kinds([done(1), done(2), done(3), slow])).toEqual(['run-overlong']);
+    // Queued for hours, running for minutes: not overlong, and queue time is not in the median.
+    const fresh = { ...slow, startedAt: ago(9) };
+    expect(kinds([done(1), done(2), done(3), fresh])).toEqual([]);
+    // Finished Runs without a start time give no history.
+    const old = (i: number) => ({ ...done(i), startedAt: undefined });
+    expect(kinds([old(1), old(2), old(3), slow])).toEqual([]);
     // No history: nothing is "usual" yet.
     expect(kinds([slow])).toEqual([]);
   });

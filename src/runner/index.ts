@@ -80,7 +80,7 @@ export const launchRun = async (
     });
     throw new Error(`Run ${record.id}: the host process could not be started`);
   }
-  const started = { status: 'running' as const, pid };
+  const started = { status: 'running' as const, pid, startedAt: new Date().toISOString() };
   // Merge into the fresh file: the host process may already have written its own fields.
   if (await registry.get(record.id)) await registry.update(record.id, started);
   else await registry.write({ ...current, ...started, updatedAt: new Date().toISOString() });
