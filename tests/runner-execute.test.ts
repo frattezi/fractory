@@ -1496,6 +1496,9 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     expect(git[commit - 1]).toBe('add -A');
     expect(commit).toBeGreaterThan(-1);
     expect(commit).toBeLessThan(git.findIndex((c) => c.includes(' rebase ')));
+    // The squash commit of a branch that starts here takes this subject, so it names the Ticket.
+    expect(git[commit]).not.toContain('WIP');
+    expect(git[commit]).toContain((await t.deps.registry.get('run1'))?.ticketTitle ?? '');
   });
 
   it('a worktree that cannot be committed fails the Run without calling it a conflict', async () => {

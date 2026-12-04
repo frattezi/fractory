@@ -111,6 +111,15 @@ const outboundText = (preferred: string, fallback: string, mode: RepoConfig['mod
   return fallback;
 };
 
+/** Subject of the commit that keeps a previous Run's uncommitted work: the Ticket's PR title. */
+const leftoverSubject = (record: RunRecord, config: RepoConfig): string => {
+  const fallback = `Work on ${ticketKey(record.ticketRef)}`;
+  const title = record.ticketTitle
+    ? pullRequestTitleFor(record.ticketRef, record.ticketTitle, config.conventions)
+    : fallback;
+  return outboundText(title, fallback, config.mode);
+};
+
 /**
  * The real worktree, except `run` reports the agent session id of the latest iteration, counts
  * its iterations and gets the repository's idle timeout unless the flow passed its own.
@@ -255,7 +264,12 @@ class Executor {
    * A previous Run may have left changes uncommitted; a rebase refuses a dirty worktree. Keep them
    * as a work-in-progress commit first. Failing here is not a conflict, so it throws.
    */
-  private async commitLeftovers(record: RunRecord, cwd: string, identity: string[]): Promise<void> {
+  private async commitLeftovers(
+    record: RunRecord,
+    config: RepoConfig,
+    cwd: string,
+    identity: string[],
+  ): Promise<void> {
     try {
       if ((await this.git(cwd, 'status', '--porcelain')) === '') return;
       await this.exec('git', ['add', '-A'], { cwd });
@@ -266,7 +280,8 @@ class Executor {
           'commit',
           '--no-verify',
           '-m',
-          'WIP: changes left uncommitted by the last run',
+          // A squash merge of a branch with this one commit takes its subject, so name the Ticket.
+          leftoverSubject(record, config),
         ],
         { cwd },
       );
@@ -284,12 +299,13 @@ class Executor {
    */
   private async rebaseOrLeave(
     record: RunRecord,
+    config: RepoConfig,
     cwd: string,
     identity: string[],
     onto: string,
     from: string | undefined,
   ): Promise<{ rebase?: RebaseInProgress; files: string[]; detail: string } | undefined> {
-    await this.commitLeftovers(record, cwd, identity);
+    await this.commitLeftovers(record, config, cwd, identity);
     const commits = (
       await this.git(cwd, 'log', '--reverse', '--oneline', `${from ?? onto}..HEAD`).catch(() => '')
     )
@@ -624,7 +640,14 @@ class Executor {
     );
     const identity = await this.tipCommitter(worktree);
     await this.log(record, `rebasing ${branch} onto ${newRef} (${tipSha.slice(0, 8)})`);
-    const conflict = await this.rebaseOrLeave(record, worktree, identity, newRef, ownCommitsFrom);
+    const conflict = await this.rebaseOrLeave(
+      record,
+      config,
+      worktree,
+      identity,
+      newRef,
+      ownCommitsFrom,
+    );
     if (conflict) {
       const summary = `${landed}, and rebasing ${branch} onto ${base} (${tipSha.slice(0, 8)}) conflicts${conflict.files.length > 0 ? ` in ${conflict.files.join(', ')}` : ''}`;
       if (!conflict.rebase) {
@@ -731,6 +754,7 @@ class Executor {
    */
   private async bringUpToDate(
     record: RunRecord,
+    config: RepoConfig,
     cwd: string,
     baseRef: string,
     base: string,
@@ -778,7 +802,7 @@ class Executor {
       record,
       `bringing ${branch} up to date: rebasing ${forkPoint ? `the commits after ${forkPoint.slice(0, 8)}` : 'it'} onto ${baseRef} (${tipSha.slice(0, 8)})`,
     );
-    const failed = await this.rebaseOrLeave(record, cwd, identity, baseRef, forkPoint);
+    const failed = await this.rebaseOrLeave(record, config, cwd, identity, baseRef, forkPoint);
     if (failed) {
       const summary = `Bringing ${branch} up to date with ${base} (${tipSha.slice(0, 8)}) conflicts${failed.files.length > 0 ? ` in ${failed.files.join(', ')}` : ''}`;
       return {
@@ -1321,6 +1345,7 @@ class Executor {
     if (adopted) {
       const updated = await this.bringUpToDate(
         record,
+        config,
         worktree.worktreePath,
         baseRef,
         runBaseBranch(record, config.baseBranch),
