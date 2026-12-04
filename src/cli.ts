@@ -20,6 +20,7 @@ import {
 } from './cleanup/caches.ts';
 import { cleanup } from './cleanup/cleanup.ts';
 import {
+  createFreshRepoConfigLoader,
   describeRepoConfig,
   factoryConfigPath,
   loadFactoryConfig,
@@ -418,7 +419,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
     const summary = await tick({
       factory,
       registry,
-      loadRepoConfig,
+      loadRepoConfig: createFreshRepoConfigLoader(env.exec, (m) => log.warn(m)),
       createTicketSource: env.createTicketSource,
       gh: env.gh,
       branchTip: createBranchTip(env.exec),
