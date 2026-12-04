@@ -235,6 +235,8 @@ const setup = async (options: Setup = {}) => {
     fetchMemoryPages: async () => {
       throw new Error('no memory in tests');
     },
+    // Never the host's real ai-memory install: tests must not depend on the machine.
+    memoryDataDir: join(dir, 'no-ai-memory'),
     sandcastle,
     lockDir: dir,
     hostSkillsDir: '/host/skills',
