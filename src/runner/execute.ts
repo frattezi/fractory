@@ -90,8 +90,12 @@ const pathExists = (path: string): Promise<boolean> =>
     },
   );
 
-const defaultReadRules = (): Promise<string> =>
-  readFile(join(FRACTORY_ROOT, 'rules', 'run-agent.md'), 'utf8');
+/** The base rules, then the body of the `ponytail` skill, both read from Fractory's own checkout. */
+export const defaultReadRules = async (): Promise<string> => {
+  const rules = await readFile(join(FRACTORY_ROOT, 'rules', 'run-agent.md'), 'utf8');
+  const skill = await readFile(join(FRACTORY_ROOT, 'skills', 'ponytail', 'SKILL.md'), 'utf8');
+  return `${rules.trimEnd()}\n\n${skill.replace(/^---\n[\s\S]*?\n---\n/, '').trim()}\n`;
+};
 
 /**
  * Coders run on Sonnet: a Ticket is scoped work against rules that already say what to do.
@@ -256,7 +260,9 @@ class Executor {
       const head = await this.git(cwd, 'rev-parse', 'HEAD');
       const branchTip = await this.git(cwd, 'rev-parse', '--verify', `refs/heads/${record.branch}`);
       if (head && head !== branchTip) {
-        await this.exec('git', ['checkout', '-B', record.branch, head], { cwd });
+        await this.exec('git', ['checkout', '-B', record.branch, head], {
+          cwd,
+        });
         await this.log(record, `${record.branch} now carries the agent's rebased commits`);
       }
     } catch (error) {
@@ -331,7 +337,11 @@ class Executor {
         await this.abortRebase(record, cwd);
         return { files, detail: message(error) };
       }
-      return { rebase: { onto, conflictedFiles: files, commits }, files, detail: message(error) };
+      return {
+        rebase: { onto, conflictedFiles: files, commits },
+        files,
+        detail: message(error),
+      };
     }
   }
 
@@ -400,12 +410,19 @@ class Executor {
         );
         const id = list[0]?.databaseId;
         if (id === undefined) throw new Error('no workflow run for that commit');
-        const log = (await this.exec('gh', ['run', 'view', String(id), '--log-failed'], { cwd }))
-          .stdout;
+        const log = (
+          await this.exec('gh', ['run', 'view', String(id), '--log-failed'], {
+            cwd,
+          })
+        ).stdout;
         return { kind: 'ci-failed', prNumber: trigger.prNumber, log };
       } catch (error) {
         await this.log(record, `could not fetch the CI log: ${message(error)}`);
-        return { kind: 'ci-failed', prNumber: trigger.prNumber, log: undefined };
+        return {
+          kind: 'ci-failed',
+          prNumber: trigger.prNumber,
+          log: undefined,
+        };
       }
     }
     if (trigger.kind === 'review-comment' && trigger.commentId.startsWith(AM_COMMENT_PREFIX)) {
@@ -429,13 +446,22 @@ class Executor {
             )
           ).stdout;
           const comment = formatReviewComment(json);
-          if (comment) return { kind: 'review-comment', prNumber: trigger.prNumber, comment };
+          if (comment)
+            return {
+              kind: 'review-comment',
+              prNumber: trigger.prNumber,
+              comment,
+            };
         } catch {
           // Try the other comment kind.
         }
       }
       await this.log(record, 'could not fetch the review comment');
-      return { kind: 'review-comment', prNumber: trigger.prNumber, comment: undefined };
+      return {
+        kind: 'review-comment',
+        prNumber: trigger.prNumber,
+        comment: undefined,
+      };
     }
     return undefined;
   }
@@ -611,7 +637,13 @@ class Executor {
     baseRef: string,
     hooksDir: string,
     target: PushTarget,
-  ): Promise<{ record: RunRecord; baseRef: string; base: string; lease?: string; moved: boolean }> {
+  ): Promise<{
+    record: RunRecord;
+    baseRef: string;
+    base: string;
+    lease?: string;
+    moved: boolean;
+  }> {
     const recorded = runBaseBranch(record, config.baseBranch);
     const kept = { record, baseRef, base: recorded, moved: false };
     if (recorded === config.baseBranch) return kept;
@@ -663,12 +695,21 @@ class Executor {
         );
       }
       throw new RebaseConflict(
-        { rebase: conflict.rebase, summary, detail: conflict.detail, tipSha, lease: pushedSha },
+        {
+          rebase: conflict.rebase,
+          summary,
+          detail: conflict.detail,
+          tipSha,
+          lease: pushedSha,
+        },
         newRef,
         base,
       );
     }
-    const updated = await this.registry.update(record.id, { baseBranch: base, baseSha: tipSha });
+    const updated = await this.registry.update(record.id, {
+      baseBranch: base,
+      baseSha: tipSha,
+    });
     return {
       record: updated,
       baseRef: newRef,
@@ -768,13 +809,25 @@ class Executor {
     forkCandidates: readonly string[],
     remote: string,
   ): Promise<
-    | { record: RunRecord; lease?: string; conflict?: undefined; left?: undefined }
-    | { conflict: string; record: RunRecord; left?: LeftRebase; lease?: undefined }
+    | {
+        record: RunRecord;
+        lease?: string;
+        conflict?: undefined;
+        left?: undefined;
+      }
+    | {
+        conflict: string;
+        record: RunRecord;
+        left?: LeftRebase;
+        lease?: undefined;
+      }
   > {
     const { branch } = record;
     const tipSha = await this.git(cwd, 'rev-parse', baseRef);
     const inHistory = (sha: string): Promise<boolean> =>
-      this.exec('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd }).then(
+      this.exec('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], {
+        cwd,
+      }).then(
         () => true,
         () => false,
       );
@@ -795,7 +848,10 @@ class Executor {
           ? record
           : await this.registry.update(record.id, { baseSha: tipSha });
       // An earlier Run may have rebased the branch already: the push still replaces the remote's.
-      return { record: updated, ...(pushedSha === undefined ? {} : { lease: pushedSha }) };
+      return {
+        record: updated,
+        ...(pushedSha === undefined ? {} : { lease: pushedSha }),
+      };
     }
     let forkPoint: string | undefined;
     for (const sha of forkCandidates) {
@@ -816,12 +872,21 @@ class Executor {
         record,
         conflict: `${summary}; the rebase was aborted, nothing was published and ${branch} is left as it was for the owner. ${failed.detail}`,
         ...(failed.rebase && {
-          left: { rebase: failed.rebase, summary, detail: failed.detail, tipSha, lease: pushedSha },
+          left: {
+            rebase: failed.rebase,
+            summary,
+            detail: failed.detail,
+            tipSha,
+            lease: pushedSha,
+          },
         }),
       };
     }
     const updated = await this.registry.update(record.id, { baseSha: tipSha });
-    return { record: updated, ...(pushedSha === undefined ? {} : { lease: pushedSha }) };
+    return {
+      record: updated,
+      ...(pushedSha === undefined ? {} : { lease: pushedSha }),
+    };
   }
 
   /** The Ticket's change is already on the base: close its open PR and the Ticket, saying so. */
@@ -1042,7 +1107,11 @@ class Executor {
       return silenceSummary({ ...report, left });
     } catch (error) {
       await this.log(record, `could not read what the Run left: ${message(error)}`);
-      return silenceSummary({ ...report, left: undefined, readError: message(error) });
+      return silenceSummary({
+        ...report,
+        left: undefined,
+        readError: message(error),
+      });
     }
   }
 
@@ -1055,7 +1124,11 @@ class Executor {
       const profile = profileFor(kind, config.mode);
       const credentials = await resolveCredentials(profile, this.exec);
       // Credentials last: a flow cannot override the account.
-      const provider = await build({ ...BASE_AGENT_ENV, ...options?.env, ...credentials });
+      const provider = await build({
+        ...BASE_AGENT_ENV,
+        ...options?.env,
+        ...credentials,
+      });
       used.add(profileLabel(profile));
       return provider;
     };
@@ -1126,7 +1199,9 @@ class Executor {
     const { branch } = record;
     const target = await this.resolveRemote(record, config);
     const { remote } = target;
-    await this.exec('git', ['fetch', remote, base, branch], { cwd: record.repoPath });
+    await this.exec('git', ['fetch', remote, base, branch], {
+      cwd: record.repoPath,
+    });
     const baseRef = `${remote}/${base}`;
     const branchRef = `${remote}/${branch}`;
     const tipSha = await this.git(record.repoPath, 'rev-parse', baseRef);
@@ -1235,7 +1310,10 @@ class Executor {
       pid: this.deps.pid ?? process.pid,
     });
     const config = await (this.deps.loadRepoConfig ?? defaultLoadRepoConfig)(record.repoPath);
-    record = await this.registry.update(record.id, { mode: config.mode, flow: config.flow });
+    record = await this.registry.update(record.id, {
+      mode: config.mode,
+      flow: config.flow,
+    });
     const source =
       typeof this.deps.ticketSource === 'function'
         ? this.deps.ticketSource(config)
@@ -1265,7 +1343,9 @@ class Executor {
         const landed = await this.baseLanded(record, record.repoPath, target, recorded);
         if (landed !== undefined) {
           await this.log(record, `${landed}; building ${record.branch} on ${config.baseBranch}`);
-          record = await this.registry.update(record.id, { baseBranch: config.baseBranch });
+          record = await this.registry.update(record.id, {
+            baseBranch: config.baseBranch,
+          });
         }
       }
     }
@@ -1281,7 +1361,9 @@ class Executor {
           );
         }
         await this.log(record, `${merged}; building ${record.branch} on ${config.baseBranch}`);
-        record = await this.registry.update(record.id, { baseBranch: config.baseBranch });
+        record = await this.registry.update(record.id, {
+          baseBranch: config.baseBranch,
+        });
         startedOnBase = true;
       }
     }
@@ -1314,7 +1396,11 @@ class Executor {
       await this.log(record, error.message);
       return this.finish(record.id, {
         status: 'needs-human',
-        result: { outcome: 'needs-human', reason: 'needs-access', question: error.message },
+        result: {
+          outcome: 'needs-human',
+          reason: 'needs-access',
+          question: error.message,
+        },
       });
     }
     const sandcastle = this.deps.sandcastle ?? (await sandcastleAdapter());
@@ -1341,7 +1427,11 @@ class Executor {
       await this.log(record, error.message);
       return this.finish(record.id, {
         status: 'needs-human',
-        result: { outcome: 'needs-human', reason: 'needs-access', question: error.message },
+        result: {
+          outcome: 'needs-human',
+          reason: 'needs-access',
+          question: error.message,
+        },
       });
     }
     const pullRequestTemplate = await findPullRequestTemplate(worktree.worktreePath, (line) =>
@@ -1380,7 +1470,9 @@ class Executor {
       runBaseBranch: record.baseBranch,
       exec: this.exec,
     });
-    record = await this.registry.update(record.id, { worktreePath: worktree.worktreePath });
+    record = await this.registry.update(record.id, {
+      worktreePath: worktree.worktreePath,
+    });
     await this.log(
       record,
       `worktree ready at ${worktree.worktreePath}; running flow ${config.flow}`,
@@ -1460,7 +1552,11 @@ class Executor {
         } else {
           flowResult =
             error instanceof MissingCredentialError
-              ? { outcome: 'needs-human', reason: 'needs-access', question: error.question }
+              ? {
+                  outcome: 'needs-human',
+                  reason: 'needs-access',
+                  question: error.question,
+                }
               : {
                   outcome: 'failed',
                   summary: `The flow "${config.flow}" failed: ${message(error)}`,
@@ -1522,7 +1618,11 @@ class Executor {
         result,
         failure: { kind: failureKind },
         ...(silenced
-          ? { stoppedForSilence: { idleTimeoutSeconds: config.idleTimeoutSeconds } }
+          ? {
+              stoppedForSilence: {
+                idleTimeoutSeconds: config.idleTimeoutSeconds,
+              },
+            }
           : {}),
       });
     }
@@ -1597,7 +1697,10 @@ class Executor {
       await this.log(record, `publishing failed: ${message(error)}`);
       return this.finish(record.id, {
         status: 'failed',
-        result: { outcome: 'failed', summary: `Publishing failed: ${message(error)}` },
+        result: {
+          outcome: 'failed',
+          summary: `Publishing failed: ${message(error)}`,
+        },
         failure: { kind: 'publish' },
       });
     }

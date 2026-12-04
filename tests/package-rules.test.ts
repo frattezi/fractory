@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { NeedsHumanReasonSchema, RunResultSchema } from '../src/contracts/run.ts';
+import { defaultReadRules } from '../src/runner/execute.ts';
 
 describe('rules/run-agent.md', () => {
   it('names every needs-human reason and a RunResult example per outcome that validates', async () => {
@@ -28,8 +29,26 @@ describe('rules/run-agent.md', () => {
     const text = await readFile(new URL('../rules/run-agent.md', import.meta.url), 'utf8');
     expect(text).toContain('## Simplicity');
     expect(text).toContain('laziest change that actually works');
-    expect(text).toContain('No unrequested abstractions');
-    expect(text).toContain('root cause');
-    expect(text).toContain('shortens the solution, never the reading');
+    expect(text).not.toContain('No unrequested abstractions');
+  });
+
+  it('puts the ponytail body right after the base rules in every Run prompt', async () => {
+    const rules = await readFile(new URL('../rules/run-agent.md', import.meta.url), 'utf8');
+    const prompt = await defaultReadRules();
+    expect(prompt.startsWith(rules.trimEnd())).toBe(true);
+    const rest = prompt.slice(rules.trimEnd().length).trimStart();
+    expect(rest.startsWith('# Ponytail')).toBe(true);
+    for (const phrase of [
+      'No unrequested abstractions',
+      'root cause',
+      'shortens the solution, never the reading',
+    ])
+      expect(rest).toContain(phrase);
+    expect(rest).not.toContain('name: ponytail');
+  });
+
+  it('ships ponytail as a skill with valid frontmatter', async () => {
+    const text = await readFile(new URL('../skills/ponytail/SKILL.md', import.meta.url), 'utf8');
+    expect(text).toMatch(/^---\nname: ponytail\ndescription: .+\n/);
   });
 });
