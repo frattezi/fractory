@@ -521,3 +521,66 @@ describe('babysit across repositories', () => {
     expect(lines[1]).toMatch(/held by its blockers/);
   });
 });
+
+describe('babysit: finished Tickets and recoveries', () => {
+  const ref = 'github:me/app#1';
+  const failedOn = (spent?: boolean) =>
+    makeRun({
+      id: 'f',
+      ticketRef: ref,
+      status: 'failed',
+      failure: {
+        kind: 'publish',
+        ...(spent !== undefined && { recovery: { attempt: 2, of: 2, spent } }),
+      },
+    });
+  const recovery = makeRun({
+    id: 'r',
+    ticketRef: ref,
+    status: 'running',
+    trigger: { kind: 'recovery', runId: 'f', attempt: 1 },
+    createdAt: '2099-01-01T00:00:00.000Z',
+  });
+  const run = (deps: BabysitDeps) =>
+    babysit({ repoPaths: [REPO], tickets: [ref], pollMs: 1, perTicketMs: 10, deps });
+
+  it('waits through a Recovery Run and reaches merged', async () => {
+    const done = {
+      ...recovery,
+      status: 'done' as const,
+      prUrl: 'https://github.com/me/app/pull/1',
+      prState: 'MERGED' as const,
+    };
+    const { deps, queuedFor } = harness({
+      states: [[failedOn()], [failedOn()], [failedOn(), recovery], [failedOn(), done]],
+    });
+    expect((await run(deps)).outcome).toBe('merged');
+    expect(queuedFor).toEqual([]);
+  });
+
+  it('stops once the recoveries are spent', async () => {
+    const { deps } = harness({ states: [[failedOn(true)]] });
+    const summary = await run({
+      ...deps,
+      queueManualRun: async () => makeRun({ id: 'q', ticketRef: ref, status: 'failed' }),
+    });
+    expect(summary.outcome).toBe('stopped');
+  });
+
+  it('does not wait for a recovery that never comes in Work Mode', async () => {
+    const { deps } = harness({ states: [[failedOn()]] });
+    const summary = await run({
+      ...deps,
+      recoversFailures: async () => false,
+      queueManualRun: async () => makeRun({ id: 'q', ticketRef: ref, status: 'failed' }),
+    });
+    expect(summary.outcome).toBe('stopped');
+  });
+
+  it('treats a stopped Run whose Ticket is done as finished', async () => {
+    const { deps, queuedFor } = harness({ states: [[failedOn(true)]] });
+    const summary = await run({ ...deps, isTicketFinished: async () => true });
+    expect(summary.outcome).toBe('merged');
+    expect(queuedFor).toEqual([]);
+  });
+});
