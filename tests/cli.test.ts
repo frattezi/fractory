@@ -706,6 +706,43 @@ describe('fractory report', () => {
     expect(data[2].pullRequest).toBeUndefined();
   });
 
+  describe('when the branch is gone', () => {
+    const gone = async (facts: FakeGh['mergeFacts'], extra: string[] = []) => {
+      const { env, out, registry } = await setup();
+      await registry.write(
+        makeRun({
+          id: 'r1',
+          ticketRef: A,
+          prUrl: 'https://github.com/me/app/pull/11',
+          prState: 'MERGED',
+          result: { outcome: 'done', summary: 'Added it.' },
+        }),
+      );
+      (env.gh as FakeGh).mergeFacts = facts;
+      env.exec = async () => {
+        throw new Error('git unavailable');
+      };
+      await main(['report', A, ...extra], env);
+      return out.join('\n');
+    };
+
+    it('reads the merge commit and files from the pull request', async () => {
+      const facts = { mergeCommit: 'cafe1234', files: ['src/x.ts'] };
+      const text = await gone(facts);
+      expect(text).toContain('Merge commit: cafe1234');
+      expect(text).toContain('- src/x.ts');
+      const [t] = JSON.parse(await gone(facts, ['--json']));
+      expect(t.mergeCommit).toBe('cafe1234');
+      expect(t.files).toEqual(['src/x.ts']);
+    });
+
+    it('says which sources failed when both do', async () => {
+      const text = await gone(new Error('gh down'));
+      expect(text).toContain('Merge commit: unknown (git and gh could not be read)');
+      expect(text).toContain('- unknown (git and gh could not be read)');
+    });
+  });
+
   it('needs a Ticket ref', async () => {
     const { env } = await setup();
     expect(await main(['report'], env)).toBe(1);

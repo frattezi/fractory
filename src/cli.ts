@@ -888,9 +888,12 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
       const pr = /\/pull\/(\d+)/.exec(latest.prUrl ?? '')?.[1];
       let mergeCommit: string | undefined;
       let files: string[] | undefined;
+      let failed: string | undefined;
       if (latest.prState === 'MERGED' && pr) {
         // Merge and squash commits both carry "(#N)" in their subject.
         const grep = `--grep=(#${pr})`;
+        // A squash merge lives on the remote base; the local one may be behind.
+        await git(latest.repoPath, ['fetch', 'origin', base]);
         mergeCommit = (
           await git(latest.repoPath, ['log', '-1', '--first-parent', '--format=%H', grep, base])
         )?.trim();
@@ -901,7 +904,20 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
       }
       const diff = ['diff', '--name-only', `${base}...${latest.branch}`];
       files ??= lines(await git(latest.repoPath, diff));
-      facts.set(ref, { ...(mergeCommit && { mergeCommit }), ...(files && { files }) });
+      if (latest.prState === 'MERGED' && pr && (!mergeCommit || !files)) {
+        try {
+          const fromPr = await env.gh.prMergeFacts(latest.repoPath, pr);
+          mergeCommit ||= fromPr.mergeCommit;
+          files ??= fromPr.files;
+        } catch {
+          failed = 'git and gh';
+        }
+      }
+      facts.set(ref, {
+        ...(mergeCommit && { mergeCommit }),
+        ...(files && { files }),
+        ...(failed && { failed }),
+      });
     }
     const tickets = buildReport({
       ticketRefs: args.positionals,

@@ -118,6 +118,11 @@ export class FakeGh implements Gh {
     if (found instanceof Error) throw found;
     return found;
   }
+  mergeFacts: { mergeCommit?: string; files: string[] } | Error = new Error('no merge facts');
+  async prMergeFacts(): Promise<{ mergeCommit?: string; files: string[] }> {
+    if (this.mergeFacts instanceof Error) throw this.mergeFacts;
+    return this.mergeFacts;
+  }
   /** Set when no failed job has a log yet. */
   ciLogMissing = false;
   async failedCiLog(): Promise<string | undefined> {
