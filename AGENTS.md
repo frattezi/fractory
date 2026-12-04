@@ -11,6 +11,9 @@ Read [GLOSSARY.md](GLOSSARY.md) for vocabulary, [docs/adr/](docs/adr/) for decis
 - Tests: vitest in `tests/`, named `<area>.test.ts`. Stub external processes (`gh`, `git`,
   `docker`, Sandcastle) and `fetch`; no network in tests.
 - Before committing: `pnpm typecheck && pnpm test && pnpm lint`.
+- Sandbox: `.sandcastle/Dockerfile`, built as `sandcastle:fractory`. Rebuild it when the toolchain
+  changes. A Run's worktree starts without `node_modules`: run `pnpm install --frozen-lockfile`
+  before the checks.
 
 ## Rules
 
