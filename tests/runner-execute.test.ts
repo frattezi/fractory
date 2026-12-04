@@ -567,6 +567,23 @@ describe('executeRun', () => {
     expect(t.agentRequests[0]?.prompt).toContain('FAIL: test x');
   });
 
+  it.each([
+    ['ci-failed', { kind: 'ci-failed', prNumber: 9, headSha: 'deadbeef' }, 'run'],
+    ['review-comment', { kind: 'review-comment', prNumber: 9, commentId: '77' }, 'api'],
+  ] as const)(
+    'fails with kind infra, starting no agent, when the %s material cannot be fetched',
+    async (_name, trigger, command) => {
+      const t = await setup({
+        trigger,
+        failOn: (file, args) => file === 'gh' && args[0] === command,
+      });
+      const record = await executeRun('run1', t.deps);
+      expect(record.status).toBe('failed');
+      expect(record.failure).toEqual({ kind: 'infra' });
+      expect(t.agentRequests).toHaveLength(0);
+    },
+  );
+
   it('feeds a review comment to the agent', async () => {
     const t = await setup({ trigger: { kind: 'review-comment', prNumber: 9, commentId: '77' } });
     await executeRun('run1', t.deps);

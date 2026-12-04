@@ -1458,6 +1458,22 @@ class Executor {
     const ticket = await source.get(record.ticketRef);
     const rules = await (this.deps.readRules ?? defaultReadRules)();
     const followUp = await this.followUp(record);
+    // Material Fractory could not load is a failure of Fractory's, not a question for the owner.
+    const missing =
+      followUp?.kind === 'ci-failed' && followUp.log === undefined
+        ? 'the failing CI log'
+        : followUp?.kind === 'review-comment' && followUp.comment === undefined
+          ? 'the review comment'
+          : undefined;
+    if (missing !== undefined) {
+      const summary = `Could not load ${missing} for PR #${record.trigger.kind === 'ci-failed' || record.trigger.kind === 'review-comment' ? record.trigger.prNumber : ''}; no agent was started.`;
+      await this.log(record, summary);
+      return this.finish(record.id, {
+        status: 'failed',
+        result: { outcome: 'failed', summary },
+        failure: { kind: 'infra' },
+      });
+    }
 
     await refuseEnvCredentials(record.repoPath);
     const flow = await (this.deps.loadFlow ?? loadFlow)(config.flow);
