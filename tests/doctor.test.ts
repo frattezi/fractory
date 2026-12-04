@@ -29,6 +29,7 @@ const config: RepoConfig = RepoConfigSchema.parse({
   mode: 'personal',
   ticketSource: { kind: 'github', repo: 'me/app' },
   hasCi: false,
+  sandboxImage: 'sandcastle:test',
 });
 
 const NOW = new Date('2026-11-27T12:00:00.000Z');
@@ -70,6 +71,15 @@ describe('doctor', () => {
       result: { outcome: 'done', summary: 'ok' },
     });
     expect(await doctor(readers({ listRuns: async () => [done] }))).toEqual([]);
+  });
+
+  it('lists a repository with no sandboxImage', async () => {
+    const bare = RepoConfigSchema.parse({ ...config, sandboxImage: undefined });
+    const findings = await doctor(readers({ loadRepoConfig: async () => bare }));
+    expect(findings.filter((f) => f.kind === 'no-sandbox-image').map((f) => f.repoPath)).toEqual([
+      APP,
+      API,
+    ]);
   });
 
   it('reports a Run that stopped needs-human, with its question', async () => {
@@ -625,6 +635,7 @@ describe('fractory doctor', () => {
         mode: 'personal',
         ticketSource: { kind: 'github', repo: 'me/app' },
         hasCi: false,
+        sandboxImage: 'sandcastle:test',
       }),
     );
     const registryDir = join(root, 'runs');
