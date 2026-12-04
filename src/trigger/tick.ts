@@ -3,10 +3,11 @@ import type { AutomationRunRecord } from '../contracts/automation.ts';
 import type { FactoryConfig } from '../contracts/factory-config.ts';
 import { HOST_STATE_VERSION, type HostState } from '../contracts/host-state.ts';
 import { PULL_REQUEST_SNAPSHOT_VERSION } from '../contracts/pull-request-snapshot.ts';
-import type { Mode, RepoConfig } from '../contracts/repo-config.ts';
+import { type Mode, type RepoConfig, recoveryLimit } from '../contracts/repo-config.ts';
 import type { TicketSourceConfig } from '../contracts/repo-config.ts';
 import {
   AM_COMMENT_PREFIX,
+  type FailureKind,
   type RunRecord,
   type Trigger,
   answerKey,
@@ -89,6 +90,9 @@ export interface TickSummary {
     pruned: string[];
   };
 }
+
+/** Failure Kinds an agent can fix; `agent` and `flow` fail the same way again. */
+const RECOVERABLE_KINDS: readonly FailureKind[] = ['infra', 'publish', 'restack', 'timeout'];
 
 /**
  * Launch priority, before repositories take turns (`fairLaunchOrder`): what the owner asked for,
@@ -450,6 +454,60 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
           .catch((e) => fail(`status ${target.ticketRef}`, e));
       } catch (error) {
         fail(`Re-run request ${runId}`, error);
+      }
+    }
+  };
+
+  /**
+   * Personal Mode: a Ticket whose latest Run failed on a recoverable kind gets a Recovery Run on
+   * the same branch, keyed by the failed Run and the attempt so a tick never starts two. At most
+   * `recoveryLimit` follow one original failure; then the record says they are spent.
+   */
+  const handleRecoveries = async (
+    repoPath: string,
+    config: RepoConfig,
+    source: TicketSource,
+  ): Promise<void> => {
+    const limit = recoveryLimit(config);
+    if (limit === 0) return;
+    const all = (await registry.list()).filter((r) => r.repoPath === repoPath).sort(byCreatedAt);
+    const byTicket = new Map<TicketRef, RunRecord[]>();
+    for (const run of all)
+      byTicket.set(run.ticketRef, [...(byTicket.get(run.ticketRef) ?? []), run]);
+    for (const [ref, runs] of byTicket) {
+      try {
+        const latest = runs.at(-1);
+        if (latest?.status !== 'failed' || !latest.failure) continue;
+        if (!RECOVERABLE_KINDS.includes(latest.failure.kind)) continue;
+        const attempt = latest.trigger.kind === 'recovery' ? latest.trigger.attempt : 0;
+        const spent = attempt >= limit;
+        const recovery = { attempt, of: limit, spent };
+        if (attempt > 0 || spent) {
+          const known = latest.failure.recovery;
+          if (known?.attempt !== attempt || known.of !== limit || known.spent !== spent) {
+            await registry.update(latest.id, { failure: { ...latest.failure, recovery } });
+          }
+        }
+        if (spent) {
+          if (attempt > 0) {
+            const original = [...runs]
+              .reverse()
+              .find((r) => r.status === 'failed' && r.trigger.kind !== 'recovery');
+            if (original?.failure && original.failure.recovery?.spent !== true) {
+              await registry.update(original.id, {
+                failure: { ...original.failure, recovery: { attempt: 0, of: limit, spent: true } },
+              });
+            }
+          }
+          continue;
+        }
+        await queueFollowUp(source, latest, {
+          kind: 'recovery',
+          runId: latest.id,
+          attempt: attempt + 1,
+        });
+      } catch (error) {
+        fail(`recovery ${ref}`, error);
       }
     }
   };
@@ -890,6 +948,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
         await markDead(repoPath);
         await handleReruns(repoPath, source);
         await handleAnswers(repoPath, config, source);
+        await handleRecoveries(repoPath, config, source);
         await handlePrs(repoPath, config, source, me);
         await handleAmComments(repoPath, source);
         await handleRestacks(repoPath, config, source);

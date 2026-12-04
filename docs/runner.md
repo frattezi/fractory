@@ -43,6 +43,14 @@ returns. The host process calls `executeRun(runId, deps)` (`src/runner/execute.t
    the Run could not get going. `flow`: the flow threw, could not be built or returned an invalid
    result. `agent`: the agent returned `failed`. Records written before it have no kind and show
    `-`.
+   Recovery: in Personal Mode, when a Ticket's latest Run failed on `infra`, `publish`, `restack`
+   or `timeout`, each tick starts one Recovery Run on the same branch (Trigger `recovery`, keyed
+   `<ticketRef>:recovery:<runId>:<attempt>`). Its prompt carries the failure's kind, summary and
+   the end of its log. `.fractory.json` `recovery: { "maxAttempts": n }` sets how many follow one
+   failure (absent: 2; 0: none; ignored in Work Mode, which never recovers). The failed record's
+   `failure.recovery` says `attempt`, `of` (the limit) and `spent`; once spent the Ticket waits for
+   the owner. `agent` and `flow` failures never recover. Host Limits and blockers apply as to any
+   Run.
 7. `needs-human`: Personal Mode comments the question on the Ticket; Work Mode never posts it.
    The owner answers it in Fractory Manager (`A` on the Run's row), which writes
    `<registryDir>/<runId>.answer.json`. Until the next tick picks it up, `fractory status` lists
