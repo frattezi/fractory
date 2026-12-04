@@ -90,8 +90,8 @@ export interface TickSummary {
 }
 
 /**
- * Launch priority: what the owner asked for, then follow-ups and Restacks (a stale stack holds back
- * everything above it), then newly Ready Tickets.
+ * Launch priority: what the owner asked for, then follow-ups, Recoveries and Restacks (a stale
+ * stack holds back everything above it), then newly Ready Tickets.
  */
 const launchGroup = (run: RunRecord): number => {
   switch (run.trigger.kind) {
@@ -102,9 +102,15 @@ const launchGroup = (run: RunRecord): number => {
     case 'conflict':
     case 'review-comment':
     case 'restack':
+    case 'recovery':
       return 1;
     case 'ticket-ready':
       return 2;
+    default: {
+      // A Trigger kind added without a group stops the build here.
+      const unhandled: never = run.trigger;
+      return unhandled;
+    }
   }
 };
 
