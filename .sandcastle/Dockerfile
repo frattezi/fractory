@@ -1,3 +1,6 @@
+# Sandbox image for Fractory Runs in this repository.
+# Build: sandcastle docker build-image --image-name sandcastle:fractory
+# Named in .fractory.json as `sandboxImage`. Rebuild it when the toolchain changes.
 FROM node:22-bookworm
 
 # Install system dependencies
@@ -15,6 +18,10 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
   && apt-get update && apt-get install -y gh \
   && rm -rf /var/lib/apt/lists/*
 
+# pnpm at the version the host uses. With npm rather than corepack: corepack only shims, then
+# fetches the binary into a cache the agent cannot write.
+RUN npm install -g pnpm@12.14.0 && pnpm --version
+
 # Build-args for UID/GID alignment: sandcastle docker build-image
 # defaults these to the host user's UID/GID so image-built files
 # and bind-mounted files share an owner without runtime chown.
@@ -30,6 +37,9 @@ RUN curl -fsSL https://claude.ai/install.sh | bash
 
 # Add Claude to PATH
 ENV PATH="/home/agent/.local/bin:$PATH"
+
+# The worktree is another mount, so pnpm would put its store inside it; keep it in the agent's home.
+ENV pnpm_config_store_dir=/home/agent/.pnpm-store
 
 WORKDIR /home/agent
 
