@@ -465,6 +465,25 @@ describe('doctor: the rest of the factory', () => {
   });
 
   describe('rebuild-stale', () => {
+    it('names the step of a rolled-back self-update', async () => {
+      const findings = await doctor(
+        appOnly({
+          readHostState: async () =>
+            host({
+              selfUpdate: {
+                repoPath: APP,
+                failedStep: 'pnpm typecheck',
+                from: 'aaaaaaaa',
+                to: 'bbbbbbbb',
+                at: '2026-12-04T01:00:00.000Z',
+              },
+            }),
+        }),
+      );
+      expect(kinds(findings)).toEqual([['rebuild-stale', APP]]);
+      expect(findings[0]?.observed).toContain('`pnpm typecheck` failed');
+    });
+
     const rebuilding = RepoConfigSchema.parse({ ...config, rebuild: ['pnpm install'] });
     const git =
       (status: string, behind: string) =>

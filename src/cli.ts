@@ -27,6 +27,7 @@ import {
 } from './config/index.ts';
 import type { AutomationRunRecord } from './contracts/automation.ts';
 import type { FactoryConfig } from './contracts/factory-config.ts';
+import { HOST_STATE_VERSION } from './contracts/host-state.ts';
 import type { PullRequest } from './contracts/pull-request-snapshot.ts';
 import { PullRequestSnapshotSchema } from './contracts/pull-request-snapshot.ts';
 import {
@@ -56,9 +57,10 @@ import { installSkills } from './package/install.ts';
 import { readDisk, readHostLoad } from './policy/resources.ts';
 import { describeWorkflow, formatWorkflow } from './policy/workflow.ts';
 import { type RunShell, defaultRunShell, rebuild } from './rebuild/rebuild.ts';
+import { selfUpdate } from './rebuild/self-update.ts';
 import { listAnswerRequests } from './registry/answers.ts';
 import { AutomationStore } from './registry/automations.ts';
-import { readHostState } from './registry/host-state.ts';
+import { readHostState, writeHostState } from './registry/host-state.ts';
 import { RunRegistry } from './registry/registry.ts';
 import { readTicketsSnapshot, ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
 import { type GitFacts, buildReport, renderReportMarkdown } from './report/report.ts';
@@ -85,7 +87,7 @@ import {
   uninstallLaunchd,
 } from './trigger/launchd.ts';
 import { branchFor, queueRun, readTicketFacts } from './trigger/queue.ts';
-import { type Logger, checkPid, createFileLogger } from './trigger/support.ts';
+import { type Logger, acquireLock, checkPid, createFileLogger } from './trigger/support.ts';
 import { tick } from './trigger/tick.ts';
 import { watch } from './watch/watch.ts';
 
@@ -360,6 +362,54 @@ const queueManualRun = async (
 /** A Ticket title cut to 40 characters, ellipsis included. */
 const cutTitle = (t: string) => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
 
+/**
+ * After the tick, under its lock: brings Fractory's own checkout (the one this code runs from, when
+ * it is a configured repo) up to date and records a failed rebuild for `fractory doctor`.
+ * Never throws: the tick has already done its work.
+ */
+const updateOwnCheckout = async (
+  factory: FactoryConfig,
+  env: CliEnv,
+  log: Logger,
+): Promise<void> => {
+  const repoPath = factory.repos.find((r) => resolve(r) === resolve(env.rootDir));
+  if (repoPath === undefined) return;
+  const lock = await acquireLock(join(factory.logDir, 'tick.lock'), env.now).catch(() => undefined);
+  if (!lock) return;
+  try {
+    const result = await selfUpdate({
+      repoPath,
+      config: await loadRepoConfig(repoPath),
+      git: (args) => env.exec('git', ['-C', repoPath, ...args]),
+      runShell: env.runShell,
+      log,
+    });
+    if (result.status === 'skipped') return;
+    const { selfUpdate: _stale, ...state } = (await readHostState(factory.hostStatePath)) ?? {
+      version: HOST_STATE_VERSION,
+      held: false,
+      queued: 0,
+      updatedAt: env.now().toISOString(),
+    };
+    await writeHostState(factory.hostStatePath, {
+      ...state,
+      ...(result.status === 'rolled-back' && {
+        selfUpdate: {
+          repoPath: resolve(repoPath),
+          failedStep: result.failedStep,
+          from: result.from,
+          to: result.to,
+          at: env.now().toISOString(),
+        },
+      }),
+    });
+  } catch (error) {
+    log.error(`self-update: ${error instanceof Error ? error.message : error}`);
+  } finally {
+    await lock.release();
+  }
+};
+
 const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = {
   async tick(_args, env) {
     const factory = await loadFactory(env);
@@ -393,6 +443,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
         }
       },
     });
+    await updateOwnCheckout(factory, env, log);
     env.out(JSON.stringify(summary));
   },
 
