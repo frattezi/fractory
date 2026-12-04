@@ -893,6 +893,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
         ...(heldSince !== undefined && { heldSince }),
         ...(input.readings && { readings: input.readings }),
         ...(summary.heldTickets.length > 0 && { heldTickets: summary.heldTickets }),
+        ...(previous?.selfUpdate && { selfUpdate: previous.selfUpdate }),
         queued: input.queued,
         updatedAt: stamp,
       });

@@ -48,6 +48,20 @@ export const HostStateSchema = z.object({
       }),
     )
     .optional(),
+  /**
+   * Set while Fractory's own checkout could not take its latest update: the rebuild step that
+   * failed, so the checkout went back to `from` instead of `to`. Cleared by the next update that
+   * passes, or when the checkout is up to date. Optional: still version 1.
+   */
+  selfUpdate: z
+    .object({
+      repoPath: z.string(),
+      failedStep: z.string().min(1),
+      from: z.string(),
+      to: z.string(),
+      at: z.string().datetime(),
+    })
+    .optional(),
   /** Runs still waiting to start when the tick ended. */
   queued: z.number().int().min(0),
   updatedAt: z.string().datetime(),
