@@ -1,4 +1,5 @@
-import { cpus, totalmem } from 'node:os';
+import { statfs } from 'node:fs/promises';
+import { cpus, homedir, totalmem } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ResourceLimits } from '../contracts/factory-config.ts';
 
@@ -15,6 +16,8 @@ export interface HostLoad {
   hostMemoryFreeGb?: number;
   /** Docker VM memory not used by containers (`docker info` total minus `docker stats`), in GB. */
   dockerMemoryFreeGb?: number;
+  /** Free space on the disk holding the factory (the home directory's), in GB. */
+  diskFreeGb?: number;
   /** False only when `docker info` failed: no Run could start. */
   dockerReachable?: boolean;
 }
@@ -42,6 +45,9 @@ export const checkResources = (load: HostLoad, limits: ResourceLimits): Resource
     reasons.push(
       `host memory ${gb(load.hostMemoryFreeGb)} GB free < ${limits.minHostMemoryFreeGb} GB`,
     );
+  }
+  if (load.diskFreeGb !== undefined && load.diskFreeGb < limits.minDiskFreeGb) {
+    reasons.push(`disk ${gb(load.diskFreeGb)} GB free < ${limits.minDiskFreeGb} GB`);
   }
   if (load.loadPerCore !== undefined && load.loadPerCore > limits.maxLoadPerCore) {
     reasons.push(`CPU load ${load.loadPerCore.toFixed(2)} per core > ${limits.maxLoadPerCore}`);
@@ -89,9 +95,25 @@ export interface HostOs {
   cpuTimes: () => CpuTimes[];
   sleep: (ms: number) => Promise<unknown>;
   totalmem: () => number;
+  /** Free GB on the factory's disk; absent in tests that do not read it. */
+  diskFreeGb?: () => Promise<number>;
 }
 
-const realOs: HostOs = { cpuTimes: () => cpus().map((c) => c.times), sleep, totalmem };
+/** Free and total GB of the disk holding `path`. */
+export const readDisk = async (path = homedir()): Promise<{ freeGb: number; totalGb: number }> => {
+  const s = await statfs(path);
+  return {
+    freeGb: (s.bavail * s.bsize) / BYTES_PER_GB,
+    totalGb: (s.blocks * s.bsize) / BYTES_PER_GB,
+  };
+};
+
+const realOs: HostOs = {
+  cpuTimes: () => cpus().map((c) => c.times),
+  sleep,
+  totalmem,
+  diskFreeGb: async () => (await readDisk()).freeGb,
+};
 
 /** How long the CPU is watched for one reading. */
 export const CPU_SAMPLE_MS = 1000;
@@ -133,6 +155,12 @@ export const readHostLoad = async (
   // The CPU is watched while the other readings are taken, so the sample adds no time to them.
   const cpu = sampleCpuBusy(os);
   const load = await readMemory({ sysctl, docker }, os);
+  try {
+    const free = await os.diskFreeGb?.();
+    if (free !== undefined && Number.isFinite(free) && free >= 0) load.diskFreeGb = free;
+  } catch {
+    // Unreadable: the disk stays unknown and never holds the queue.
+  }
   const busy = await cpu;
   return busy === undefined ? load : { loadPerCore: busy, ...load };
 };

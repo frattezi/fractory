@@ -93,6 +93,7 @@ describe('host resources', () => {
       maxLoadPerCore: 0.75,
       minHostMemoryFreeGb: 2,
       minDockerMemoryFreeGb: 1,
+      minDiskFreeGb: 20,
       maxLaunchesPerTick: 1,
       cpusPerRun: 4,
     });
@@ -650,5 +651,33 @@ describe('resolveDependencies', () => {
     expect(ownsRef(jira, 'github:me/app#3')).toBe(false);
     expect(ownsRef({ kind: 'github', repo: 'Me/App' }, 'github:me/app#3')).toBe(true);
     expect(ownsRef({ kind: 'github', repo: 'me/app' }, 'github:me/lib#3')).toBe(false);
+  });
+});
+
+describe('disk free limit', () => {
+  const limits = ResourceLimitsSchema.parse({});
+
+  it('Holds the queue below minDiskFreeGb and not at it', () => {
+    expect(checkResources({ diskFreeGb: 19.9 }, limits)).toEqual({
+      ok: false,
+      reason: 'disk 19.9 GB free < 20 GB',
+    });
+    expect(checkResources({ diskFreeGb: 20 }, limits)).toEqual({ ok: true });
+    expect(checkResources({}, limits)).toEqual({ ok: true });
+  });
+
+  it('reads the disk through the injected reader, and an unreadable disk stays unknown', async () => {
+    const procs = { sysctl: async () => '', docker: async () => '' };
+    const base = { cpuTimes: () => [], sleep: async () => {}, totalmem: () => 0 };
+    expect((await readHostLoad(procs, { ...base, diskFreeGb: async () => 18 })).diskFreeGb).toBe(
+      18,
+    );
+    const broken = await readHostLoad(procs, {
+      ...base,
+      diskFreeGb: async () => {
+        throw new Error('statfs');
+      },
+    });
+    expect(broken.diskFreeGb).toBeUndefined();
   });
 });

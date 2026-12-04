@@ -290,6 +290,7 @@ describe('fractory CLI', () => {
       maxLoadPerCore: 0.75,
       minHostMemoryFreeGb: 2,
       minDockerMemoryFreeGb: 1,
+      minDiskFreeGb: 20,
       maxLaunchesPerTick: 1,
       cpusPerRun: 4,
     });

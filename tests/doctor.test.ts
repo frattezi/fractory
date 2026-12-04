@@ -379,6 +379,22 @@ describe('doctor: the rest of the factory', () => {
     });
   });
 
+  describe('disk-low', () => {
+    it('names fractory cleanup on a nearly full disk, and stays quiet on a roomy or unreadable one', async () => {
+      const low = await doctor(appOnly({ diskFreeGb: async () => 18, minDiskFreeGb: 20 }));
+      expect(low.map((f) => f.kind)).toEqual(['disk-low']);
+      expect(low[0]?.severity).toBe('needs-owner');
+      expect(low[0]?.remedy).toContain('fractory cleanup');
+      const near = await doctor(appOnly({ diskFreeGb: async () => 30, minDiskFreeGb: 20 }));
+      expect(near[0]?.severity).toBe('informational');
+      expect(await doctor(appOnly({ diskFreeGb: async () => 90, minDiskFreeGb: 20 }))).toEqual([]);
+      const broken = async (): Promise<number> => {
+        throw new Error('statfs');
+      };
+      expect(await doctor(appOnly({ diskFreeGb: broken, minDiskFreeGb: 20 }))).toEqual([]);
+    });
+  });
+
   describe('host-held', () => {
     it('reports the queue Held over Host Limits, with the reading that holds it', async () => {
       const state = host({

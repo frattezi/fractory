@@ -24,6 +24,8 @@ export const FindingKindSchema = z.enum([
   'host-held',
   /** `fractory rebuild` would compile a dirty checkout, or one behind `origin/<baseBranch>`. */
   'rebuild-stale',
+  /** Free disk is below `minDiskFreeGb`, or near it: `fractory cleanup` frees the caches. */
+  'disk-low',
   /** The launchd agent is not loaded: no tick is running at all. */
   'launchd-not-loaded',
 ]);
