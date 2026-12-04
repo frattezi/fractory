@@ -93,7 +93,7 @@ export interface Gh {
 }
 
 const PR_FIELDS = `
-  url number title isDraft headRefName baseRefName mergeable reviewDecision
+  url number title updatedAt isDraft headRefName baseRefName mergeable reviewDecision
   author { login }
   reviewThreads(first: 100) { nodes { isResolved isOutdated } }
   pending: reviews(states: PENDING, first: 1) { totalCount }
@@ -112,6 +112,7 @@ const GqlPrSchema = z.object({
   url: z.string(),
   number: z.number().int(),
   title: z.string(),
+  updatedAt: z.string().datetime().nullish(),
   isDraft: z.boolean(),
   headRefName: z.string(),
   baseRefName: z.string(),
@@ -222,6 +223,7 @@ export const createGh = (exec: Exec = defaultExec): Gh => ({
         number: p.number,
         title: p.title,
         ...(login !== undefined && { authorLogin: login }),
+        ...(p.updatedAt && { updatedAt: p.updatedAt }),
         ownerIsAuthor: login === me,
         reviewRequested: requested.has(p.url),
         headBranch: p.headRefName,
