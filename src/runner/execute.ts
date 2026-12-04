@@ -73,6 +73,8 @@ export interface ExecuteDeps {
   loadRepoConfig?: (repoPath: string) => Promise<RepoConfig>;
   /** Contents of `rules/run-agent.md`. */
   readRules?: () => Promise<string>;
+  /** The owner's `~/.agents/AGENTS.md`; undefined when the file does not exist. */
+  readOwnerRules?: () => Promise<string | undefined>;
   pid?: number;
   /** CPU cap for the Run's container (`FactoryConfig.resources.cpusPerRun`); none when unset. */
   cpus?: number;
@@ -110,6 +112,18 @@ export const defaultReadRules = async (): Promise<string> => {
   const skill = await readFile(join(FRACTORY_ROOT, 'skills', 'ponytail', 'SKILL.md'), 'utf8');
   return `${rules.trimEnd()}\n\n${skill.replace(/^---\n[\s\S]*?\n---\n/, '').trim()}\n`;
 };
+
+export const defaultReadOwnerRules = (): Promise<string | undefined> =>
+  readFile(join(homedir(), '.agents', 'AGENTS.md'), 'utf8').catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    },
+  );
+
+/** The `docs/specs/*.md` path under the Ticket body's `## Spec` heading, if any. */
+export const specPathOf = (body: string): string | undefined =>
+  /^##\s+Spec\s*\n+\s*`?(docs\/specs\/[\w.-]+\.md)`?\s*$/m.exec(body)?.[1];
 
 /**
  * Coders run on Sonnet: a Ticket is scoped work against rules that already say what to do.
@@ -1623,6 +1637,26 @@ class Executor {
     }
     const defaultFailed = equipment.get(defaultProfile);
     if (defaultFailed instanceof ContextProfileError) return needsAccess(defaultFailed);
+    // Neither the owner's rules nor the Spec may stop a Run: a failed read leaves a gap, not a failure.
+    const ownerRules = await (this.deps.readOwnerRules ?? defaultReadOwnerRules)().catch(
+      () => undefined,
+    );
+    if (ownerRules === undefined) {
+      await this.log(
+        record,
+        'owner rules (~/.agents/AGENTS.md) not available; prompt goes without',
+      );
+    }
+    const specPath = specPathOf(ticket.body);
+    const spec =
+      specPath === undefined
+        ? undefined
+        : {
+            path: specPath,
+            content: await readFile(join(worktree.worktreePath, specPath), 'utf8').catch(
+              () => undefined,
+            ),
+          };
     const pullRequestTemplate = await findPullRequestTemplate(worktree.worktreePath, (line) =>
       this.log(record, line),
     );
@@ -1714,6 +1748,8 @@ class Executor {
               stack: input.stack ?? stack,
               rebase: input.rebase ?? rebase,
               profileRules: input.profileRules ?? profileRules,
+              ownerRules: input.ownerRules ?? ownerRules,
+              spec: input.spec ?? spec,
               pullRequestTemplate: input.pullRequestTemplate ?? pullRequestTemplate,
             })) as typeof buildPrompt,
         };

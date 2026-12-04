@@ -177,6 +177,21 @@ ${COMPLETION_SIGNAL} on its own line. One of:
 
 Commit your work on the current branch before finishing. Never push.`;
 
+const ownerRulesSection = (content: string): string => `## Owner's global rules
+
+These are the owner's global rules from \`~/.agents/AGENTS.md\`. They also govern the owner's interactive sessions. Where they conflict with \`rules/run-agent.md\` above or the repository's \`AGENTS.md\`, those win.
+
+${content.trim()}`;
+
+const specSection = ({ path, content }: { path: string; content: string | undefined }): string =>
+  content === undefined
+    ? `## Spec: ${path}
+
+The Ticket names this Spec, but it could not be read from the worktree. Look for it in the repository before you start.`
+    : `## Spec: ${path}
+
+${content.trim()}`;
+
 export const buildPrompt = (input: {
   rules: string;
   ticket: Ticket;
@@ -189,9 +204,14 @@ export const buildPrompt = (input: {
   profileRules?: readonly { path: string; content: string }[] | undefined;
   /** The repository's pull request template; the agent fills it into `pullRequestBody`. */
   pullRequestTemplate?: string | undefined;
+  /** The owner's global rules (`~/.agents/AGENTS.md`); left out when undefined. */
+  ownerRules?: string | undefined;
+  /** The Spec the Ticket names; `content` is undefined when it could not be read. */
+  spec?: { path: string; content: string | undefined } | undefined;
 }): string =>
   [
     input.rules.trim(),
+    input.ownerRules === undefined ? undefined : ownerRulesSection(input.ownerRules),
     ...(input.profileRules ?? []).map(
       ({ path, content }) => `## Rules file: ${path}\n\n${content.trim()}`,
     ),
@@ -200,6 +220,7 @@ export const buildPrompt = (input: {
 ${input.ticket.url}
 
 ${input.ticket.body}`,
+    input.spec === undefined ? undefined : specSection(input.spec),
     input.stack ? stackSection(input.stack) : undefined,
     input.followUp ? followUpSection(input.followUp) : undefined,
     input.rebase ? rebaseSection(input.rebase) : undefined,
