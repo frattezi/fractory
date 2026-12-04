@@ -175,6 +175,34 @@ describe('github adapter', () => {
     await expect(source.get('jira:ABC-1')).rejects.toThrow('Not a GitHub');
   });
 
+  it('accepts a ref under the name the repository had before a rename', async () => {
+    const { exec, calls } = fakeExec((args) => {
+      if (args[0] === 'api') return args[1] === 'repos/acme/old-app' ? 'acme/app\n' : 'other/app\n';
+      return JSON.stringify(issue({ state: 'CLOSED' }));
+    });
+    const source = createTicketSource(config, { exec, sleep });
+    const ticket = await source.get('github:acme/old-app#7');
+    expect(ticket).toMatchObject({ ref, status: 'done' });
+    await source.get('github:acme/old-app#7');
+    expect(calls.filter((c) => c[0] === 'api')).toEqual([
+      ['api', 'repos/acme/old-app', '--jq', '.full_name'],
+    ]);
+    await expect(source.get('github:acme/other#7')).rejects.toThrow('belongs to acme/other');
+  });
+
+  it('rejects a ref from another repo when GitHub cannot be asked', async () => {
+    const { exec } = fakeExec((args) => (args[0] === 'api' ? new Error('offline') : ''));
+    await expect(createTicketSource(config, { exec, sleep }).get('github:x/y#1')).rejects.toThrow(
+      'belongs to x/y',
+    );
+  });
+
+  it('matches its own repository whatever the case', async () => {
+    const { exec, calls } = fakeExec(() => JSON.stringify(issue()));
+    await createTicketSource(config, { exec, sleep }).get('github:Acme/App#7');
+    expect(calls.some((c) => c[0] === 'api')).toBe(false);
+  });
+
   describe('outbound policy', () => {
     it('blocks Work Mode comments that mention the AI setup, before calling gh', async () => {
       const { exec, calls } = fakeExec();

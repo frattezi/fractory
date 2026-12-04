@@ -74,11 +74,28 @@ export const createGithubAdapter = (config: GithubConfig, options: AdapterOption
       () => exec('gh', args),
     );
 
-  const numberOf = (ref: TicketRef): number => {
+  /** Former names GitHub resolved to this repository, or to another one; asked once each. */
+  const formerNames = new Map<string, Promise<boolean>>();
+  /** Whether `name` is this repository under the name a rename left behind. */
+  const isFormerName = (name: string): Promise<boolean> => {
+    let known = formerNames.get(name);
+    if (known === undefined) {
+      // GitHub redirects a renamed repository's old name to its current one.
+      known = gh(['api', `repos/${name}`, '--jq', '.full_name']).then(
+        (fullName) => fullName.trim().toLowerCase() === config.repo.toLowerCase(),
+        () => false,
+      );
+      formerNames.set(name, known);
+    }
+    return known;
+  };
+
+  const numberOf = async (ref: TicketRef): Promise<number> => {
     const match = ref.match(/^github:([\w.-]+\/[\w.-]+)#(\d+)$/);
-    if (!match) throw new Error(`Not a GitHub ticket ref: ${ref}`);
-    if (match[1] !== config.repo) {
-      throw new Error(`Ticket ${ref} belongs to ${match[1]}, this source is ${config.repo}`);
+    if (!match?.[1]) throw new Error(`Not a GitHub ticket ref: ${ref}`);
+    const name = match[1];
+    if (name.toLowerCase() !== config.repo.toLowerCase() && !(await isFormerName(name))) {
+      throw new Error(`Ticket ${ref} belongs to ${name}, this source is ${config.repo}`);
     }
     return Number(match[2]);
   };
@@ -175,7 +192,7 @@ export const createGithubAdapter = (config: GithubConfig, options: AdapterOption
     },
 
     async get(ref) {
-      const number = numberOf(ref);
+      const number = await numberOf(ref);
       try {
         return toTicket(await view(number));
       } catch (error) {
@@ -187,7 +204,7 @@ export const createGithubAdapter = (config: GithubConfig, options: AdapterOption
     },
 
     async setStatus(ref, status) {
-      const number = numberOf(ref);
+      const number = await numberOf(ref);
       await ensureLabels();
       const issue = await view(number);
       const present = issue.labels
@@ -216,7 +233,15 @@ export const createGithubAdapter = (config: GithubConfig, options: AdapterOption
 
     async comment(ref, body) {
       assertOutboundAllowed(body, mode);
-      await gh(['issue', 'comment', String(numberOf(ref)), '--repo', config.repo, '--body', body]);
+      await gh([
+        'issue',
+        'comment',
+        String(await numberOf(ref)),
+        '--repo',
+        config.repo,
+        '--body',
+        body,
+      ]);
     },
   };
 
