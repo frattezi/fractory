@@ -70,7 +70,7 @@ export class RunRegistry {
     if (!current) throw new Error(`Run ${id} not found`);
     const next = { ...current, ...patch, updatedAt: new Date().toISOString() } as RunRecord;
     // The activity names a step of a running Run: it ends with the Run.
-    if (next.status !== 'running') delete next.activity;
+    if (next.status !== 'running') next.activity = undefined;
     await this.write(next);
     return next;
   }
