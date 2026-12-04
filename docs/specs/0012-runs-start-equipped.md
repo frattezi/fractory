@@ -57,9 +57,9 @@ The `coder` baseline gives the agent, in prompt order:
    interactive sessions too, and that `rules/run-agent.md` and the repository's `AGENTS.md` win
    where they conflict.
 4. The repository profile's rules files, as Spec 0009 delivers them.
-5. **Memory baseline.** The project's maintained ai-memory pages (`_rules/`, `gotchas/`,
-   `decisions/`, `procedures/`), fetched on the host when the Run starts, capped in size and
-   wrapped as untrusted historical data.
+5. **Memory baseline.** The project's ai-memory briefing (`rules` and `slots` from
+   `memory_briefing`) and the bodies of its newest `sessions/` pages, newest first, fetched on the
+   host when the Run starts, capped in size and wrapped as untrusted historical data.
 6. The Ticket, then **the Spec** it names under `## Spec`, read from the worktree.
 7. Follow-up, stack, rebase and template sections, and the output contract last, as today.
 
@@ -144,11 +144,12 @@ A Flow Run in a repository with no `sandboxImage` stops before the agent starts,
   Fractory's own checkout, like `rules/run-agent.md`.
 - **Owner rules** are read from `~/.agents/AGENTS.md` through an injected reader. A missing file
   leaves the section out and logs it.
-- **Memory baseline** is fetched through a small injected function over the ai-memory server's
-  HTTP API, with a fixed character cap and a stable order, so the same store gives the same
+- **Memory baseline** is fetched through a small injected function over the `ai-memory call` CLI
+  (which resolves the server, data dir and auth itself), with a fixed character cap and a stable order, so the same store gives the same
   prompt. Which project a repository maps to follows ai-memory's own routing (the repository's
-  `.ai-memory.toml`, else its `origin`).
-- **Sandbox wiring.** The MCP configuration, hooks settings and `.ai-memory.toml` are generated
+  `.ai-memory.toml` `workspace`/`project`, else `<owner>-<repo>` from its `origin` in workspace
+  `default`).
+- **Sandbox wiring.** The MCP configuration (mounted at `~/.claude.json`, never under the workspace), hooks settings and `.ai-memory.toml` are generated
   per Run into the Run's own directory under `$FRACTORY_HOME` and mounted read-only; nothing is
   written into the worktree. The hooks directory mounts read-only from the host's ai-memory data
   directory. No sandbox image needs ai-memory installed.

@@ -1994,13 +1994,13 @@ describe('memory baseline', () => {
     const t = await setup({});
     t.deps.readOwnerRules = async () => 'OWNERRULES';
     t.deps.fetchMemoryPages = async () => [
-      { path: 'gotchas/a.md', content: 'GOTCHA', updatedAt: '2026-01-01' },
+      { path: 'sessions/a.md', content: 'GOTCHA', updatedAt: '2026-01-01' },
     ];
     await executeRun('run1', t.deps);
     const prompt = t.agentRequests[0]?.prompt ?? '';
     expect(prompt.indexOf('OWNERRULES')).toBeLessThan(prompt.indexOf('<memory-baseline>'));
     expect(prompt.indexOf('GOTCHA')).toBeLessThan(prompt.indexOf('## Ticket'));
-    expect(await readFile(t.record.logPath, 'utf8')).toContain('gotchas/a.md');
+    expect(await readFile(t.record.logPath, 'utf8')).toContain('sessions/a.md');
   });
 
   it('starts the agent without memory when the server is unreachable, and never logs the token', async () => {
@@ -2022,7 +2022,8 @@ describe('ai-memory recall and capture', () => {
   const withDataDir = async (t: Awaited<ReturnType<typeof setup>>) => {
     const dataDir = join(t.dir, 'ai-memory-data');
     await mkdir(join(dataDir, 'hooks', 'claude-code'), { recursive: true });
-    await writeFile(join(dataDir, 'token'), 'SECRET-TOKEN\n');
+    await writeFile(join(dataDir, 'auth-token'), 'SECRET-TOKEN\n');
+    await writeFile(join(dataDir, 'config.toml'), 'bind = "127.0.0.1:49374"\n');
     await writeFile(join(dataDir, 'hooks', 'claude-code', 'session-start.sh'), '#!/bin/sh\n');
     t.deps.memoryDataDir = dataDir;
     return dataDir;
@@ -2041,16 +2042,18 @@ describe('ai-memory recall and capture', () => {
         readonly: true,
       });
       expect(at('/home/agent/.ai-memory.toml')?.readonly).toBe(true);
-      expect(at('/home/agent/workspace/.mcp.json')?.readonly).toBe(true);
+      expect(at('~/.claude.json')?.readonly).toBe(true);
+      expect(mounts.filter((m) => m.sandboxPath.startsWith('/home/agent/workspace/'))).toEqual([]);
       const settings = JSON.parse(
         await readFile(at('~/.claude/settings.json')?.hostPath ?? '', 'utf8'),
       );
       expect(settings.hooks.SessionStart[0].hooks[0].command).toContain('session-start.sh');
-      expect(settings.permissions.deny.join()).toContain('delete');
+      expect(settings.permissions.deny.join()).toContain('memory_delete_page');
       expect(Object.keys(settings.attribution ?? {}).length > 0).toBe(mode === 'work');
       const env = t.providers[0]?.env as Record<string, string>;
-      expect(env.AI_MEMORY_HOOK_URL).toBe('http://host.docker.internal:7777');
-      expect(env.AI_MEMORY_TOKEN).toBe('SECRET-TOKEN');
+      expect(env.AI_MEMORY_HOOK_URL).toBe('http://host.docker.internal:49374');
+      expect(env.AI_MEMORY_AUTH_TOKEN).toBe('SECRET-TOKEN');
+      expect(env.AI_MEMORY_TOKEN).toBeUndefined();
       expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1');
       expect(await readFile(t.record.logPath, 'utf8')).not.toContain('SECRET-TOKEN');
       for (const m of mounts) {

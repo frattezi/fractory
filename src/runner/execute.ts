@@ -41,16 +41,12 @@ import {
 import { RunRegistry } from '../registry/registry.ts';
 import { type TranscriptStore, fileTranscriptStore, measureRun } from '../tokens/tokens.ts';
 import { pullRequestTitleFor, queueRun } from '../trigger/queue.ts';
+import { memoryScopeOf } from './ai-memory.ts';
 import { MissingCredentialError, refuseEnvCredentials, resolveCredentials } from './credentials.ts';
 import { type Exec, FRACTORY_ROOT, defaultExec } from './exec.ts';
 import { installPrePushHook } from './hook.ts';
 import { prepareMemoryEquipment } from './memory-equipment.ts';
-import {
-  type FetchMemoryPages,
-  defaultFetchMemoryPages,
-  memoryProjectOf,
-  selectMemory,
-} from './memory.ts';
+import { type FetchMemoryPages, defaultFetchMemoryPages, selectMemory } from './memory.ts';
 import {
   BASE_AGENT_ENV,
   COMPLETION_SIGNAL,
@@ -84,7 +80,7 @@ export interface ExecuteDeps {
   readOwnerRules?: () => Promise<string | undefined>;
   /** Lists the project's ai-memory pages; a rejection means memory is unavailable. */
   fetchMemoryPages?: FetchMemoryPages;
-  /** ai-memory's data directory (token, hooks); defaults to `$AI_MEMORY_HOME` or `~/.ai-memory`. */
+  /** ai-memory's data directory (token, hooks); defaults to ai-memory's own rule. */
   memoryDataDir?: string;
   pid?: number;
   /** CPU cap for the Run's container (`FactoryConfig.resources.cpusPerRun`); none when unset. */
@@ -577,16 +573,16 @@ class Executor {
     return { remote, repo };
   }
 
-  private async memoryProject(worktreePath: string): Promise<string> {
+  private async memoryScope(worktreePath: string) {
     const toml = await readFile(join(worktreePath, '.ai-memory.toml'), 'utf8').catch(
       () => undefined,
     );
     const origin = toml
       ? undefined
       : (await this.exec('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })).stdout;
-    const project = memoryProjectOf(toml, origin);
-    if (project === undefined) throw new Error('no ai-memory project for this repository');
-    return project;
+    const scope = memoryScopeOf(toml, origin);
+    if (scope === undefined) throw new Error('no ai-memory project for this repository');
+    return scope;
   }
 
   /** Recall and capture files for the Run; a failure leaves the Run without them, never failed. */
@@ -594,7 +590,7 @@ class Executor {
     try {
       return await prepareMemoryEquipment({
         runDir: join(dirname(record.logPath), `${record.id}.ai-memory`),
-        project: await this.memoryProject(worktreePath),
+        scope: await this.memoryScope(worktreePath),
         ...(this.deps.memoryDataDir !== undefined && { dataDir: this.deps.memoryDataDir }),
       });
     } catch {
@@ -605,12 +601,12 @@ class Executor {
 
   private async memoryBaseline(record: RunRecord, worktreePath: string) {
     try {
-      const project = await this.memoryProject(worktreePath);
-      const pages = await (this.deps.fetchMemoryPages ?? defaultFetchMemoryPages())(project);
+      const scope = await this.memoryScope(worktreePath);
+      const pages = await (this.deps.fetchMemoryPages ?? defaultFetchMemoryPages(this.exec))(scope);
       const picked = selectMemory(pages);
       await this.log(
         record,
-        `memory baseline (${project}): ${picked.included.map((p) => p.path).join(', ') || 'no pages'}${picked.omitted.length > 0 ? `; left out by the cap: ${picked.omitted.join(', ')}` : ''}`,
+        `memory baseline (${scope.workspace}/${scope.project}): ${picked.included.map((p) => p.path).join(', ') || 'no pages'}${picked.omitted.length > 0 ? `; left out by the cap: ${picked.omitted.join(', ')}` : ''}`,
       );
       return picked;
     } catch {
