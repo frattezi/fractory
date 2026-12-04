@@ -681,6 +681,12 @@ describe('resource limits', () => {
     );
     await queued('manual-old', 5, { kind: 'manual' }, '2026-05-31T04:00:00.000Z');
     await queued('ready-new', 6, { kind: 'ticket-ready' }, '2026-05-31T06:00:00.000Z');
+    await queued(
+      'recovery',
+      7,
+      { kind: 'recovery', runId: 'failed-run', attempt: 1 },
+      '2026-05-31T05:30:00.000Z',
+    );
     h.deps.factory.maxConcurrentRuns = 10;
     await tick(h.deps);
     expect(h.launched).toEqual([
@@ -688,6 +694,7 @@ describe('resource limits', () => {
       'manual-new',
       'ci',
       'comment',
+      'recovery',
       'ready-old',
       'ready-new',
     ]);

@@ -38,7 +38,14 @@ export const TriggerSchema = z.discriminatedUnion('kind', [
 export type Trigger = z.infer<typeof TriggerSchema>;
 
 /** What a failed Run failed on (Spec 0011). */
-export const FailureKindSchema = z.enum(['infra', 'publish', 'restack', 'timeout', 'flow', 'agent']);
+export const FailureKindSchema = z.enum([
+  'infra',
+  'publish',
+  'restack',
+  'timeout',
+  'flow',
+  'agent',
+]);
 export type FailureKind = z.infer<typeof FailureKindSchema>;
 
 export const RunFailureSchema = z.object({
