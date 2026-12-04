@@ -28,6 +28,16 @@ export const FindingKindSchema = z.enum([
   'disk-low',
   /** The launchd agent is not loaded: no tick is running at all. */
   'launchd-not-loaded',
+  /** Runs are queued and slots are free, for longer than the stall threshold. */
+  'queue-stalled',
+  /** A Run has been running far beyond its repository's usual duration. */
+  'run-overlong',
+  /** Nothing has merged for a long stretch while Runs are queued or pull requests are open. */
+  'merge-stalled',
+  /** The tick has not completed for several intervals. */
+  'tick-stale',
+  /** A Ticket has two Runs running or queued at once. */
+  'ticket-doubled',
 ]);
 export type FindingKind = z.infer<typeof FindingKindSchema>;
 
