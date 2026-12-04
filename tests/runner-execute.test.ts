@@ -221,6 +221,7 @@ const setup = async (options: Setup = {}) => {
     pid: 99,
     loadRepoConfig: async () => config,
     readRules: async () => 'RULES',
+    readOwnerRules: async () => undefined,
     sandcastle,
     lockDir: dir,
     hostSkillsDir: '/host/skills',
@@ -1971,5 +1972,15 @@ describe('executeRun when the push fails', () => {
     const record = await executeRun('run1', t.deps);
     expect(record.status).toBe('failed');
     expect(await hookRun(t)).toHaveLength(0);
+  });
+});
+
+describe('specPathOf', () => {
+  it('finds the path under ## Spec and nothing otherwise', async () => {
+    const { specPathOf } = await import('../src/runner/execute.ts');
+    expect(specPathOf('x\n\n## Spec\n\ndocs/specs/0012-a.md\n\n## What')).toBe(
+      'docs/specs/0012-a.md',
+    );
+    expect(specPathOf('no spec here')).toBeUndefined();
   });
 });

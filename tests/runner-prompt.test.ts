@@ -255,3 +255,37 @@ describe('recovery follow-up', () => {
     expect(prompt).toContain('tail-xyz');
   });
 });
+
+describe('buildPrompt: owner rules and Spec', () => {
+  it('orders base rules, owner rules, profile rules, Ticket, Spec, follow-up, contract', () => {
+    const prompt = buildPrompt({
+      rules: 'BASE',
+      ownerRules: 'OWNER',
+      profileRules: [{ path: 'p.md', content: 'PROFILE' }],
+      ticket,
+      spec: { path: 'docs/specs/0001-x.md', content: 'SPECBODY' },
+      followUp: { kind: 'hook-refused', output: 'FOLLOW' },
+    });
+    const at = [
+      'BASE',
+      'OWNER',
+      'PROFILE',
+      ticket.title,
+      'SPECBODY',
+      'FOLLOW',
+      'How to finish',
+    ].map((part) => prompt.indexOf(part));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  it('leaves the owner section out, and notes an unreadable Spec', () => {
+    const prompt = buildPrompt({
+      rules: 'BASE',
+      ticket,
+      spec: { path: 'docs/specs/0001-x.md', content: undefined },
+    });
+    expect(prompt).not.toContain("Owner's global rules");
+    expect(prompt).toContain('Look for it in the repository');
+  });
+});
