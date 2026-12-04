@@ -301,6 +301,21 @@ const rebuildFindings = async (input: {
   return findings;
 };
 
+/** The last self-update of Fractory's own checkout was rolled back: the step that failed. */
+const selfUpdateFindings = (repoPath: string, host: HostState | undefined): Finding[] => {
+  const failed = host?.selfUpdate;
+  if (failed === undefined || failed.repoPath !== repoPath) return [];
+  return [
+    {
+      kind: 'rebuild-stale',
+      repoPath,
+      severity: 'needs-owner',
+      observed: `The update ${failed.from.slice(0, 7)} -> ${failed.to.slice(0, 7)} was rolled back at ${failed.at}: \`${failed.failedStep}\` failed. The checkout still runs ${failed.from.slice(0, 7)}.`,
+      remedy: `Fix \`${failed.failedStep}\` on ${failed.to.slice(0, 7)}; the next tick retries the update.`,
+    },
+  ];
+};
+
 const unreachable = (repoPath: string, what: string, error: unknown): Finding => ({
   kind: 'unreachable',
   repoPath,
@@ -419,6 +434,7 @@ export const doctor = async (deps: DoctorReaders, only: string[] = []): Promise<
         ...tracker,
         ...worktrees,
         ...rebuild,
+        ...selfUpdateFindings(repoPath, host),
       ];
     }),
   );
