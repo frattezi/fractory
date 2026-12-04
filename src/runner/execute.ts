@@ -243,6 +243,20 @@ class Executor {
     }
   }
 
+  /** Names the step a running Run is on; a failed write must not stop the Run. */
+  private async setActivity(id: string, name: string, steps?: string[]): Promise<void> {
+    const step = steps?.indexOf(name);
+    await this.registry
+      .update(id, {
+        activity: {
+          name,
+          since: new Date().toISOString(),
+          ...(steps && { steps, ...(step !== undefined && step >= 0 && { step }) }),
+        },
+      })
+      .catch(() => undefined);
+  }
+
   private async git(cwd: string, ...args: string[]): Promise<string> {
     return (await this.exec('git', args, { cwd })).stdout.trim();
   }
@@ -1035,6 +1049,7 @@ class Executor {
     movedAlready = false,
   ): Promise<string> {
     const repoArgs = target.repo ? ['--repo', target.repo] : [];
+    await this.setActivity(queued.id, 'Publishing');
     const settled = await this.settleBase(
       queued,
       config,
@@ -1421,6 +1436,7 @@ class Executor {
         : this.deps.ticketSource;
 
     if (record.trigger.kind === 'restack') {
+      await this.setActivity(record.id, 'Restacking');
       return this.restack(record, config, source, record.trigger.fromSha);
     }
 
@@ -1430,6 +1446,7 @@ class Executor {
 
     await refuseEnvCredentials(record.repoPath);
     const flow = await (this.deps.loadFlow ?? loadFlow)(config.flow);
+    await this.setActivity(record.id, 'Preparing the worktree');
 
     const target = await this.resolveRemote(record, config);
     // A branch an earlier Run left behind is adopted, and brought up to date before it is worked on.
@@ -1645,6 +1662,7 @@ class Executor {
                   })
               : buildPrompt,
           parseRunResult,
+          activity: (name) => this.setActivity(record.id, name, flow.steps),
         });
       } catch (error) {
         silenced = isIdleTimeout(error);

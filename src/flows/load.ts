@@ -43,5 +43,10 @@ export const loadFlow = async (name: string, options: LoadFlowOptions = {}): Pro
   if (typeof flow !== 'function') {
     throw new FlowLoadError(`Flow "${name}" must export a function as its default export`);
   }
-  return flow as Flow;
+  const steps = (mod as { steps?: unknown }).steps;
+  const declared =
+    Array.isArray(steps) && steps.every((step) => typeof step === 'string')
+      ? (steps as string[])
+      : undefined;
+  return Object.assign((ctx: Parameters<Flow>[0]) => (flow as Flow)(ctx), { steps: declared });
 };
