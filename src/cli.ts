@@ -67,6 +67,7 @@ import { launchAutomationRun } from './runner/automation.ts';
 import { resolveJiraCredentials } from './runner/credentials.ts';
 import { type Exec as RunnerExec, defaultExec as defaultRunnerExec } from './runner/exec.ts';
 import { launchRun } from './runner/index.ts';
+import { type MemoryReachability, checkMemoryReachable } from './runner/memory.ts';
 import type { SandcastleAdapter } from './runner/types.ts';
 import { formatHost, formatStatus, repoStatus } from './status/status.ts';
 import {
@@ -112,6 +113,8 @@ export interface CliEnv {
   makeLogger: (factory: FactoryConfig) => Logger;
   /** What `errand` starts an agent with: Sandcastle (lazy) and the runner's command runner. */
   agents: { sandcastle: () => Promise<SandcastleAdapter>; exec: RunnerExec };
+  /** Whether the ai-memory server answers; a failed check is `unknown`, never `unreachable`. */
+  checkMemory: () => Promise<MemoryReachability>;
   now: () => Date;
   newId: () => string;
   /** The core count and total memory that derive the maximum of some limits. */
@@ -159,6 +162,7 @@ export const defaultEnv = (): CliEnv => {
       sandcastle: async () => (await import('./runner/sandcastle.ts')).sandcastleAdapter(),
       exec: defaultRunnerExec,
     },
+    checkMemory: () => checkMemoryReachable(),
     now: () => new Date(),
     newId: () => randomUUID(),
     machine: async () => ({
@@ -891,6 +895,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
       runs: await new RunRegistry(factory.registryDir).list(),
       heldTickets: host?.heldTickets,
       answeredRunIds: await listAnswerRequests(factory.registryDir),
+      memory: await env.checkMemory().catch((): MemoryReachability => 'unknown'),
     });
     env.out(
       args.flags.json === true

@@ -55,6 +55,7 @@ const setup = async () => {
     launchAgentsDir: join(root, 'LaunchAgents'),
     uid: 501,
     exec: async () => '',
+    checkMemory: async () => 'reachable',
     runShell: async () => 0,
     gh: new FakeGh(),
     launchctl: async (args) => {
@@ -147,6 +148,29 @@ describe('fractory CLI', () => {
     out.length = 0;
     expect(await main(['status', root], env)).toBe(0);
     expect(out[0]).toMatch(/not a Fractory repository/);
+  });
+
+  it('status shows the Coder Baseline and memory reachability, in text and JSON; a failed check is unknown', async () => {
+    const { env, out } = await setup();
+    expect(await main(['status'], env)).toBe(0);
+    expect(out.join('\n')).toMatch(/Coder Baseline: 6 skills.*ai-memory: reachable/);
+    out.length = 0;
+    expect(
+      await main(['status', '--json'], { ...env, checkMemory: async () => 'unreachable' }),
+    ).toBe(0);
+    expect(JSON.parse(out[0] as string)).toMatchObject({
+      coderBaseline: { skills: 6 },
+      memory: 'unreachable',
+    });
+    out.length = 0;
+    const failing = {
+      ...env,
+      checkMemory: async () => {
+        throw new Error('boom');
+      },
+    };
+    expect(await main(['status', '--json'], failing)).toBe(0);
+    expect(JSON.parse(out[0] as string)).toMatchObject({ memory: 'unknown' });
   });
 
   it('status marks a needs-human question whose answer request is waiting for the next tick', async () => {
