@@ -1,5 +1,6 @@
-import { statfs } from 'node:fs/promises';
-import { cpus, homedir, totalmem } from 'node:os';
+import { execFile } from 'node:child_process';
+import { readFile, statfs } from 'node:fs/promises';
+import { cpus, homedir, platform, totalmem } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ResourceLimits } from '../contracts/factory-config.ts';
 
@@ -12,8 +13,14 @@ export interface HostLoad {
    * half the CPU sat idle.
    */
   loadPerCore?: number;
-  /** Memory macOS reports as available (`kern.memorystatus_level` % of physical memory), in GB. */
+  /**
+   * Memory the system can hand out without swapping, in GB: free plus purgeable and file-cache
+   * pages on macOS (`vm_stat`), `MemAvailable` on Linux; macOS's `kern.memorystatus_level` when
+   * neither can be read.
+   */
   hostMemoryFreeGb?: number;
+  /** Swap-out rate over CPU_SAMPLE_MS, in MB/s. High while the machine thrashes, whatever is free. */
+  swapOutMbPerSec?: number;
   /** Docker VM memory not used by containers (`docker info` total minus `docker stats`), in GB. */
   dockerMemoryFreeGb?: number;
   /** Free space on the disk holding the factory (the home directory's), in GB. */
@@ -45,6 +52,9 @@ export const checkResources = (load: HostLoad, limits: ResourceLimits): Resource
     reasons.push(
       `host memory ${gb(load.hostMemoryFreeGb)} GB free < ${limits.minHostMemoryFreeGb} GB`,
     );
+  }
+  if (load.swapOutMbPerSec !== undefined && load.swapOutMbPerSec > limits.maxSwapOutMbPerSec) {
+    reasons.push(`host is swapping: ${Math.round(load.swapOutMbPerSec)} MB/s`);
   }
   if (load.diskFreeGb !== undefined && load.diskFreeGb < limits.minDiskFreeGb) {
     reasons.push(`disk ${gb(load.diskFreeGb)} GB free < ${limits.minDiskFreeGb} GB`);
@@ -95,9 +105,68 @@ export interface HostOs {
   cpuTimes: () => CpuTimes[];
   sleep: (ms: number) => Promise<unknown>;
   totalmem: () => number;
+  /** Memory pressure now; absent in tests, and then macOS's `kern.memorystatus_level` is used. */
+  vm?: () => Promise<VmSample>;
   /** Free GB on the factory's disk; absent in tests that do not read it. */
   diskFreeGb?: () => Promise<number>;
 }
+
+/** One look at the virtual memory: what can be handed out, and the swap-out counter so far. */
+export interface VmSample {
+  availableGb?: number;
+  /** Cumulative bytes swapped out since boot. */
+  swapOutBytes?: number;
+}
+
+/** `vm_stat` output -> sample. Available = free + speculative + purgeable + file-backed pages. */
+export const parseVmStat = (text: string): VmSample => {
+  const pageSize = Number(text.match(/page size of (\d+) bytes/)?.[1]);
+  const pages = (name: string): number | undefined => {
+    const m = text.match(new RegExp(`^${name}:\\s+(\\d+)\\.`, 'm'));
+    return m ? Number(m[1]) : undefined;
+  };
+  if (!(pageSize > 0)) return {};
+  const parts = ['Pages free', 'Pages speculative', 'Pages purgeable', 'File-backed pages'].map(
+    pages,
+  );
+  const swapouts = pages('Swapouts');
+  return {
+    ...(parts.every((p) => p !== undefined) && {
+      availableGb: ((parts as number[]).reduce((a, b) => a + b, 0) * pageSize) / BYTES_PER_GB,
+    }),
+    ...(swapouts !== undefined && { swapOutBytes: swapouts * pageSize }),
+  };
+};
+
+/** `/proc/meminfo` and `/proc/vmstat` text -> sample. */
+export const parseProcVm = (meminfo: string, vmstat: string): VmSample => {
+  const kb = Number(meminfo.match(/^MemAvailable:\s+(\d+) kB/m)?.[1]);
+  const out = Number(vmstat.match(/^pswpout (\d+)/m)?.[1]);
+  return {
+    ...(Number.isFinite(kb) && { availableGb: (kb * 1024) / BYTES_PER_GB }),
+    ...(Number.isFinite(out) && { swapOutBytes: out * 4096 }),
+  };
+};
+
+const readVm = async (): Promise<VmSample> => {
+  if (platform() === 'darwin') {
+    const text = await new Promise<string>((resolve, reject) =>
+      execFile('vm_stat', (e, stdout) => (e ? reject(e) : resolve(stdout))),
+    );
+    return parseVmStat(text);
+  }
+  const [meminfo, vmstat] = await Promise.all([
+    readFile('/proc/meminfo', 'utf8'),
+    readFile('/proc/vmstat', 'utf8'),
+  ]);
+  return parseProcVm(meminfo, vmstat);
+};
+
+/** MB/s swapped out between two counter readings `ms` apart; undefined when it proves nothing. */
+export const swapOutRate = (before: number, after: number, ms: number): number | undefined => {
+  if (!(ms > 0) || !(after >= before)) return undefined;
+  return (after - before) / 1e6 / (ms / 1000);
+};
 
 /** Free and total GB of the disk holding `path`. */
 export const readDisk = async (path = homedir()): Promise<{ freeGb: number; totalGb: number }> => {
@@ -112,6 +181,7 @@ const realOs: HostOs = {
   cpuTimes: () => cpus().map((c) => c.times),
   sleep,
   totalmem,
+  vm: readVm,
   diskFreeGb: async () => (await readDisk()).freeGb,
 };
 
@@ -137,14 +207,37 @@ export const cpuBusy = (before: CpuTimes[], after: CpuTimes[]): number | undefin
   return (elapsed - idle) / elapsed;
 };
 
-const sampleCpuBusy = async (os: HostOs): Promise<number | undefined> => {
+const settle = async <T>(read: (() => Promise<T>) | undefined): Promise<T | undefined> => {
   try {
-    const before = os.cpuTimes();
-    await os.sleep(CPU_SAMPLE_MS);
-    return cpuBusy(before, os.cpuTimes());
+    return await read?.();
   } catch {
     return undefined;
   }
+};
+
+/** Watches the CPU and the swap-out counter over one sample window. */
+const sampleHost = async (
+  os: HostOs,
+): Promise<{ busy?: number; vm?: VmSample; swapOutMbPerSec?: number }> => {
+  const vmBefore = await settle(os.vm);
+  let busy: number | undefined;
+  try {
+    const before = os.cpuTimes();
+    await os.sleep(CPU_SAMPLE_MS);
+    busy = cpuBusy(before, os.cpuTimes());
+  } catch {
+    // Unreadable CPU: it stays unknown.
+  }
+  const vm = await settle(os.vm);
+  const rate =
+    vmBefore?.swapOutBytes !== undefined && vm?.swapOutBytes !== undefined
+      ? swapOutRate(vmBefore.swapOutBytes, vm.swapOutBytes, CPU_SAMPLE_MS)
+      : undefined;
+  return {
+    ...(busy !== undefined && { busy }),
+    ...(vm && { vm }),
+    ...(rate !== undefined && { swapOutMbPerSec: rate }),
+  };
 };
 
 /** Reads the host. Every process is injected so tests never touch the machine. */
@@ -153,7 +246,7 @@ export const readHostLoad = async (
   os: HostOs = realOs,
 ): Promise<HostLoad> => {
   // The CPU is watched while the other readings are taken, so the sample adds no time to them.
-  const cpu = sampleCpuBusy(os);
+  const sample = sampleHost(os);
   const load = await readMemory({ sysctl, docker }, os);
   try {
     const free = await os.diskFreeGb?.();
@@ -161,7 +254,9 @@ export const readHostLoad = async (
   } catch {
     // Unreadable: the disk stays unknown and never holds the queue.
   }
-  const busy = await cpu;
+  const { busy, vm, swapOutMbPerSec } = await sample;
+  if (vm?.availableGb !== undefined) load.hostMemoryFreeGb = vm.availableGb;
+  if (swapOutMbPerSec !== undefined) load.swapOutMbPerSec = swapOutMbPerSec;
   return busy === undefined ? load : { loadPerCore: busy, ...load };
 };
 

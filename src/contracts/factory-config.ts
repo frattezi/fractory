@@ -17,6 +17,8 @@ export const ResourceLimitsSchema = z.object({
   maxLoadPerCore: z.number().positive().default(0.75),
   /** Hold new Runs while the computer has less free memory than this, in GB. */
   minHostMemoryFreeGb: z.number().min(0).default(2),
+  /** Hold new Runs while the computer swaps out more than this, in MB/s over a short sample. */
+  maxSwapOutMbPerSec: z.number().min(0).default(20),
   /** Hold new Runs while the Docker VM has less free memory than this, in GB. */
   minDockerMemoryFreeGb: z.number().min(0).default(1),
   /** Hold new Runs while the disk holding the factory has less free space than this, in GB. */

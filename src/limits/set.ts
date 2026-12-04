@@ -6,6 +6,7 @@ import { type FactoryConfig, FactoryConfigSchema } from '../contracts/factory-co
 export const LIMIT_KEYS = [
   'maxLoadPerCore',
   'minHostMemoryFreeGb',
+  'maxSwapOutMbPerSec',
   'minDockerMemoryFreeGb',
   'minDiskFreeGb',
   'maxLaunchesPerTick',
@@ -70,6 +71,13 @@ export const LIMIT_RANGES: Record<LimitKey, RangeEntry> = {
     integer: false,
     min: 0,
     max: memory,
+    dependsOn: [],
+  },
+  maxSwapOutMbPerSec: {
+    resource: true,
+    integer: false,
+    min: 0,
+    max: () => ({ value: 100000, from: 'a rate no disk sustains' }),
     dependsOn: [],
   },
   minDockerMemoryFreeGb: {

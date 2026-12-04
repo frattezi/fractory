@@ -27,6 +27,7 @@ const readers = (over: Partial<LimitsReaders> = {}): LimitsReaders => ({
   hostLoad: async () => ({
     loadPerCore: 0.5,
     hostMemoryFreeGb: 6,
+    swapOutMbPerSec: 45,
     dockerMemoryFreeGb: 0.8,
     dockerReachable: true,
   }),
@@ -75,12 +76,22 @@ describe('readLimits', () => {
         reading: null,
         status: 'unknown',
       },
+      {
+        key: 'maxSwapOutMbPerSec',
+        label: 'Host swap-out',
+        unit: 'MB/s',
+        bound: 'max',
+        limit: 20,
+        reading: 45,
+        status: 'holds',
+      },
     ]);
     expect(report.docker).toEqual({ reachable: true, status: 'ok' });
     const text = formatLimits(report, now);
     expect(text).toMatch(/CPU load\s+0\.50 per core\s+max 0\.75 per core\s+ok/);
     expect(text).toMatch(/Host memory free\s+6\.0 GB\s+min 2 GB\s+ok/);
     expect(text).toMatch(/Docker memory free\s+0\.8 GB\s+min 1 GB\s+HOLDS/);
+    expect(text).toMatch(/Host swap-out\s+45\.0 MB\/s\s+max 20 MB\/s\s+HOLDS/);
   });
 
   it('agrees with the tick at the boundary: a reading equal to its limit does not hold', async () => {
@@ -90,7 +101,13 @@ describe('readLimits', () => {
       }),
       factory,
     );
-    expect(report.checks.map((c) => c.status)).toEqual(['ok', 'ok', 'unknown', 'unknown']);
+    expect(report.checks.map((c) => c.status)).toEqual([
+      'ok',
+      'ok',
+      'unknown',
+      'unknown',
+      'unknown',
+    ]);
     const over = await readLimits(
       readers({ hostLoad: async () => ({ loadPerCore: 0.9, dockerReachable: true }) }),
       factory,
@@ -243,13 +260,15 @@ describe('fractory limits', () => {
     const { env, out } = await setup();
     expect(await main(['limits'], env)).toBe(0);
     expect(out[0]).toMatch(/Docker memory free\s+0\.5 GB\s+min 1 GB\s+HOLDS/);
-    expect(out[0]).toMatch(/Host memory free\s+unknown/);
+    // Host memory and swap-out come from the real machine here: only their rows are pinned.
+    expect(out[0]).toMatch(/Host memory free\s+\S/);
+    expect(out[0]).toMatch(/Host swap-out\s+\S+.*max 20 MB\/s/);
     expect(out[0]).toContain('Concurrency: 1 of maxConcurrentRuns 2 running.');
     expect(out[0]).toContain('Queue: Held 42 min');
     out.length = 0;
     expect(await main(['limits', '--json'], env)).toBe(0);
     const report = JSON.parse(out[0] as string);
-    expect(report.checks[1]).toMatchObject({ reading: null, status: 'unknown' });
+    expect(report.checks[1]).toMatchObject({ limit: 2 });
     expect(report.checks[2]).toMatchObject({ limit: 1, reading: 0.5, status: 'holds' });
     expect(report.concurrency).toEqual({ maxConcurrentRuns: 2, running: 1, status: 'room' });
     expect(report.queue).toMatchObject({ held: true, queued: 2 });
