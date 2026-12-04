@@ -102,6 +102,8 @@ export const RepoConfigSchema = z
     model: z.string().min(1).optional(),
     /** Title and branch templates over `{key}`, `{title}` and `{slug}`. */
     conventions: ConventionsSchema.optional(),
+    /** Personal Mode only: Recovery Runs per original failure; absent means 2, zero turns them off. */
+    recovery: z.object({ maxAttempts: z.number().int().nonnegative() }).optional(),
     pullRequest: z.object({ draft: z.boolean().optional() }).optional(),
     /** Named Context Profiles. Absent means none. */
     contextProfiles: z.record(z.string(), ContextProfileSchema).optional(),
@@ -140,3 +142,9 @@ export const requiresTicketGate = (config: RepoConfig): boolean =>
 /** Absent, a pull request opens as a draft in Work Mode and ready for review in Personal Mode. */
 export const pullRequestIsDraft = (config: RepoConfig): boolean =>
   config.pullRequest?.draft ?? config.mode === 'work';
+
+export const DEFAULT_RECOVERY_ATTEMPTS = 2;
+
+/** Recovery Runs that may follow one failure: always 0 in Work Mode (Spec 0011). */
+export const recoveryLimit = (config: RepoConfig): number =>
+  config.mode === 'work' ? 0 : (config.recovery?.maxAttempts ?? DEFAULT_RECOVERY_ATTEMPTS);
