@@ -21,6 +21,8 @@ export const HostStateSchema = z.object({
       loadPerCore: z.number().optional(),
       hostMemoryFreeGb: z.number().optional(),
       dockerMemoryFreeGb: z.number().optional(),
+      /** Free space on the disk holding the factory, in GB (`HostLoad.diskFreeGb`). */
+      diskFreeGb: z.number().optional(),
       dockerReachable: z.boolean(),
       checkedAt: z.string().datetime(),
     })

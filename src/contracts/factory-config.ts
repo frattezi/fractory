@@ -19,6 +19,8 @@ export const ResourceLimitsSchema = z.object({
   minHostMemoryFreeGb: z.number().min(0).default(2),
   /** Hold new Runs while the Docker VM has less free memory than this, in GB. */
   minDockerMemoryFreeGb: z.number().min(0).default(1),
+  /** Hold new Runs while the disk holding the factory has less free space than this, in GB. */
+  minDiskFreeGb: z.number().min(0).default(20),
   /** Runs started per tick, so each one shows up in the readings before the next starts. */
   maxLaunchesPerTick: z.number().int().positive().default(1),
   /** CPUs each Run's container may use (`docker run --cpus`). */
