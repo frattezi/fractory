@@ -400,7 +400,20 @@ export const doctor = async (deps: DoctorReaders, only: string[] = []): Promise<
         worktreeFindings({ repoPath, runs, deps }),
         rebuildFindings({ repoPath, repo, config, deps }),
       ]);
+      const noImage: Finding[] =
+        config.sandboxImage === undefined
+          ? [
+              {
+                kind: 'no-sandbox-image',
+                repoPath,
+                severity: 'needs-owner',
+                observed: `${repoPath} has no sandboxImage, so its Flow Runs are refused.`,
+                remedy: `Set "sandboxImage" in ${repoPath}/.fractory.json.`,
+              },
+            ]
+          : [];
       return [
+        ...noImage,
         ...runFindings({ repoPath, config, repos: deps.repos, runs, answeredRunIds, done }),
         ...prFindings(repoPath, runs),
         ...tracker,

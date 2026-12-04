@@ -1574,6 +1574,14 @@ class Executor {
       );
     const defaultEquipment = equipment.get(defaultProfile);
     if (defaultEquipment instanceof ContextProfileError) return needsAccess(defaultEquipment);
+    // Every Flow Run is sandboxed (Spec 0012); the schema stays loose for Automation Runs on the host.
+    if (config.sandboxImage === undefined) {
+      return needsAccess(
+        new ContextProfileError(
+          `${record.repoPath} has no sandboxImage in .fractory.json, and every Flow Run needs one. Which sandbox image should its Runs use?`,
+        ),
+      );
+    }
     const extraMounts: MountConfig[] = [];
     if (config.mode === 'work') {
       // Claude Code adds a Co-Authored-By trailer unless its settings turn attribution off.

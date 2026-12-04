@@ -164,6 +164,7 @@ const setup = async (options: Setup = {}) => {
     mode: options.mode ?? 'personal',
     ticketSource: { kind: 'github', repo: 'me/repo' },
     hasCi: true,
+    sandboxImage: 'sandcastle:test',
     maxIterations: 4,
     ...options.configExtra,
     ...(options.flow ? { flow: options.flow } : {}),
@@ -401,6 +402,15 @@ describe('executeRun Context Profile rules files', () => {
     expect(prompt.indexOf('RULES')).toBeLessThan(prompt.indexOf('## Rules file: docs/b.md'));
     expect(prompt.indexOf('BBB')).toBeLessThan(prompt.indexOf('## Rules file: docs/a.md'));
     expect(prompt.indexOf('AAA')).toBeLessThan(prompt.indexOf('## How to finish'));
+  });
+
+  it('stops needing access, naming the repository, when there is no sandboxImage', async () => {
+    const t = await setup({ configExtra: { sandboxImage: undefined } });
+    const result = await executeRun('run1', t.deps);
+    expect(result.status).toBe('needs-human');
+    expect(result.result).toMatchObject({ outcome: 'needs-human', reason: 'needs-access' });
+    expect((result.result as { question: string }).question).toContain('sandboxImage');
+    expect(t.agentRequests).toHaveLength(0);
   });
 
   it('stops needing access, naming the path, before any agent starts', async () => {
