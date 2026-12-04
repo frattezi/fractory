@@ -1009,6 +1009,19 @@ describe('executeRun: Restack', () => {
     expect(t.statuses).toEqual([]);
   });
 
+  it('a rebase that stops on no conflicted file is reported as failed, not as a conflict', async () => {
+    const t = await restackSetup({
+      failOn: (file, args) =>
+        file === 'git' && args.includes('rebase') && !args.includes('--abort'),
+    });
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('failed');
+    const summary = record.result?.outcome === 'failed' ? record.result.summary : '';
+    expect(summary).toContain(`Rebasing fractory/1 onto ${BELOW} (new-tip-) failed;`);
+    expect(summary).not.toContain('conflict');
+    expect(pushed(t.calls)).toEqual([]);
+  });
+
   it('never rewrites a local branch that differs from the pushed one', async () => {
     const t = await restackSetup({ git: shas(['local-only']) });
     const record = await executeRun('run1', t.deps);
@@ -1513,6 +1526,22 @@ describe('executeRun: a Run that adopts a branch an earlier Run left behind', ()
     expect(record.status).toBe('failed');
     const summary = record.result?.outcome === 'failed' ? record.result.summary : '';
     expect(summary).toContain('uncommitted changes');
+    expect(summary).not.toContain('conflict');
+    expect(t.agentRequests).toEqual([]);
+  });
+
+  it('a rebase that fails without a conflict is reported as failed, not as a conflict', async () => {
+    const t = await adopting({
+      trigger: { kind: 'manual' },
+      failOn: (file, args) =>
+        file === 'git' && args.includes('rebase') && !args.includes('--abort'),
+    });
+    await earlier(t);
+    const record = await executeRun('run1', t.deps);
+
+    expect(record.status).toBe('failed');
+    const summary = record.result?.outcome === 'failed' ? record.result.summary : '';
+    expect(summary).toContain('Bringing fractory/1 up to date with main (main-tip) failed;');
     expect(summary).not.toContain('conflict');
     expect(t.agentRequests).toEqual([]);
   });
