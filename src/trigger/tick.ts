@@ -295,11 +295,18 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
 
         const checks = summarizeChecks(pr.statusCheckRollup);
         if (checks === 'failing') {
-          await queueFollowUp(source, ticketLatest, {
-            kind: 'ci-failed',
-            prNumber: pr.number,
-            headSha: pr.headRefOid,
+          // No failed job has a log yet (others still running): wait for the next tick.
+          const ciLog = await deps.gh.failedCiLog(repoPath, pr.headRefOid).catch((e) => {
+            log.warn(`could not load the CI log of ${prUrl}: ${message(e)}`);
+            return undefined;
           });
+          if (ciLog !== undefined) {
+            await queueFollowUp(source, ticketLatest, {
+              kind: 'ci-failed',
+              prNumber: pr.number,
+              headSha: pr.headRefOid,
+            });
+          }
           continue;
         }
 

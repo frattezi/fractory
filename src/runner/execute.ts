@@ -30,6 +30,7 @@ import {
 import type { Ticket, TicketSource } from '../contracts/ticket.ts';
 import { loadFlow } from '../flows/load.ts';
 import type { Flow, FlowAgents } from '../flows/types.ts';
+import { loadFailedCiLog } from '../github/ci-log.ts';
 import { assertOutboundAllowed, forbiddenMatches } from '../policy/outbound.ts';
 import { readAnswerRequest } from '../registry/answers.ts';
 import {
@@ -99,7 +100,6 @@ export interface ExecuteDeps {
 const MAX_HOOK_FOLLOW_UPS = 2;
 
 const GhPrListSchema = z.array(z.object({ url: z.string().url() }));
-const GhRunListSchema = z.array(z.object({ databaseId: z.number().int() }));
 
 const defaultLoadRepoConfig = async (repoPath: string): Promise<RepoConfig> =>
   RepoConfigSchema.parse(JSON.parse(await readFile(join(repoPath, REPO_CONFIG_FILE), 'utf8')));
@@ -477,33 +477,11 @@ class Executor {
     }
     if (trigger.kind === 'ci-failed') {
       try {
-        const list = GhRunListSchema.parse(
-          JSON.parse(
-            (
-              await this.exec(
-                'gh',
-                [
-                  'run',
-                  'list',
-                  '--commit',
-                  trigger.headSha,
-                  '--json',
-                  'databaseId',
-                  '--limit',
-                  '1',
-                ],
-                { cwd },
-              )
-            ).stdout,
-          ),
+        const log = await loadFailedCiLog(
+          async (args) => (await this.exec('gh', args, { cwd })).stdout,
+          trigger.headSha,
         );
-        const id = list[0]?.databaseId;
-        if (id === undefined) throw new Error('no workflow run for that commit');
-        const log = (
-          await this.exec('gh', ['run', 'view', String(id), '--log-failed'], {
-            cwd,
-          })
-        ).stdout;
+        if (log === undefined) throw new Error('no failed job has a log yet');
         return { kind: 'ci-failed', prNumber: trigger.prNumber, log };
       } catch (error) {
         await this.log(record, `could not fetch the CI log: ${message(error)}`);

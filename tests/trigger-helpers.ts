@@ -118,6 +118,11 @@ export class FakeGh implements Gh {
     if (found instanceof Error) throw found;
     return found;
   }
+  /** Set when no failed job has a log yet. */
+  ciLogMissing = false;
+  async failedCiLog(): Promise<string | undefined> {
+    return this.ciLogMissing ? undefined : 'FAIL: test x';
+  }
   async mergeSquash(_cwd: string, pr: string): Promise<void> {
     this.merges.push(pr);
   }

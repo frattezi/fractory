@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PullRequest } from '../contracts/pull-request-snapshot.ts';
+import { loadFailedCiLog } from './ci-log.ts';
 import { type Exec, defaultExec } from './exec.ts';
 
 const AuthorSchema = z.object({ login: z.string().nullish() }).nullish();
@@ -90,6 +91,8 @@ export interface Gh {
   currentUser(): Promise<string>;
   /** Open pull requests of `repo` (`owner/name`) that `me` authored or was asked to review. */
   listFollowedPullRequests(repo: string, me: string): Promise<PullRequest[]>;
+  /** Log of the completed failed jobs of the commit's workflow run; `undefined` until one exists. */
+  failedCiLog(cwd: string, headSha: string): Promise<string | undefined>;
 }
 
 const PR_FIELDS = `
@@ -175,6 +178,7 @@ export const createGh = (exec: Exec = defaultExec): Gh => ({
     );
     return PrViewSchema.parse(JSON.parse(stdout));
   },
+  failedCiLog: (cwd, headSha) => loadFailedCiLog((args) => exec('gh', args, { cwd }), headSha),
   async mergeSquash(cwd, pr) {
     await exec('gh', ['pr', 'merge', pr, '--squash'], { cwd });
   },

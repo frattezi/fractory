@@ -140,6 +140,15 @@ const setup = async (options: Setup = {}) => {
       return out(options.existingPr ? JSON.stringify([{ url: options.existingPr }]) : '[]');
     if (key.startsWith('gh pr create')) return out('https://github.com/me/repo/pull/9\n');
     if (key.startsWith('gh run list')) return out('[{"databaseId":55}]');
+    if (key.startsWith('gh run view 55 --json jobs'))
+      return out(
+        JSON.stringify({
+          jobs: [
+            { databaseId: 1, name: 'e2e 2/2', status: 'completed', conclusion: 'failure' },
+            { databaseId: 2, name: 'e2e 1/2', status: 'in_progress', conclusion: null },
+          ],
+        }),
+      );
     if (key.startsWith('gh run view')) return out('FAIL: test x');
     if (key.startsWith('gh api')) return out('{"body":"rename it","path":"a.ts"}');
     return out('');
@@ -624,7 +633,12 @@ describe('executeRun', () => {
 
     expect(record.prUrl).toBe('https://github.com/me/repo/pull/9');
     expect(t.calls.some((c) => c.args.slice(0, 2).join(' ') === 'pr create')).toBe(false);
-    expect(t.calls.some((c) => c.args.join(' ') === 'run view 55 --log-failed')).toBe(true);
+    // Only the completed failed job's log is read; the in-progress job is left alone.
+    const views = t.calls.filter((c) => c.args.slice(0, 2).join(' ') === 'run view');
+    expect(views.map((c) => c.args.join(' '))).toEqual([
+      'run view 55 --json jobs',
+      'run view --job 1 --log-failed',
+    ]);
     expect(t.agentRequests[0]?.prompt).toContain('FAIL: test x');
   });
 
