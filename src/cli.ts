@@ -33,6 +33,7 @@ import {
   type Mode,
   type RepoConfig,
   type TicketSourceConfig,
+  recoveryLimit,
   requiresTicketGate,
 } from './contracts/repo-config.ts';
 import {
@@ -59,7 +60,7 @@ import { listAnswerRequests } from './registry/answers.ts';
 import { AutomationStore } from './registry/automations.ts';
 import { readHostState } from './registry/host-state.ts';
 import { RunRegistry } from './registry/registry.ts';
-import { ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
+import { readTicketsSnapshot, ticketsSnapshotPath } from './registry/tickets-snapshot.ts';
 import { type GitFacts, buildReport, renderReportMarkdown } from './report/report.ts';
 import { agentLogPath, runAgent } from './runner/agent.ts';
 import { launchAutomationRun } from './runner/automation.ts';
@@ -565,6 +566,7 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
           }
           return undefined;
         },
+        recoversFailures: async (repoPath) => recoveryLimit(await loadRepoConfig(repoPath)) > 0,
         isTicketFinished: async (ref) => {
           const { parsed, source } = await ticketSourceOf(ref);
           return (await source.get(parsed)).status === 'done';
@@ -584,6 +586,9 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
       },
     });
     env.out(formatBabysitSummary(summary));
+    // End with the change report of what was driven.
+    const refs = summary.tickets.map((t) => t.ticketRef);
+    if (refs.length > 0) await commands.report?.({ ...args, positionals: refs, flags: {} }, env);
     if (summary.outcome !== 'merged') throw new Error(`babysitting ${summary.outcome}`);
   },
 
@@ -733,6 +738,15 @@ const commands: Record<string, (args: CliArgs, env: CliEnv) => Promise<void>> = 
         listRuns: () => registry.list(),
         listAnswerRequests: () => listAnswerRequests(factory.registryDir),
         readHostState: () => readHostState(factory.hostStatePath),
+        doneTickets: async (config) => {
+          const snapshot = await readTicketsSnapshot(
+            ticketsSnapshotPath(factory.hostStatePath, config.ticketSource),
+          );
+          return (
+            snapshot &&
+            new Set(snapshot.tickets.filter((t) => t.status === 'done').map((t) => t.ref))
+          );
+        },
         ticketSource: (config) => {
           // Reads only: doctor never moves a Ticket or comments on one.
           const source = env.createTicketSource(config.ticketSource, config.mode);

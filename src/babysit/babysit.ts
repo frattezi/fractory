@@ -1,4 +1,4 @@
-import type { RunRecord } from '../contracts/run.ts';
+import { type RunRecord, isRecoverable } from '../contracts/run.ts';
 
 /**
  * Babysitting: drive a repository's unfinished Tickets to merged, one at a time.
@@ -54,6 +54,11 @@ export interface BabysitDeps {
    */
   isTicketFinished?: (ticketRef: string) => Promise<boolean>;
   /**
+   * Whether failures of this repository recover (Personal Mode). Absent means they do. A read
+   * that fails returns true: waiting out the deadline is safer than stopping a recovering Ticket.
+   */
+  recoversFailures?: (repoPath: string) => Promise<boolean>;
+  /**
    * Why the Run's pull request cannot merge, or undefined when nothing blocks it. A conflict
    * the factory's `conflict` Run already failed to clear on the current base SHA is the case that
    * matters: nothing else will fix it, so the pull request would sit open until the deadline. A read that fails returns undefined, because a
@@ -87,6 +92,15 @@ export interface BabysitInput {
 const byCreatedAt = (a: RunRecord, b: RunRecord): number => a.createdAt.localeCompare(b.createdAt);
 
 const ACTIVE = new Set(['queued', 'running']);
+
+/** A failed Run whose recovery is still to come or under way: the Ticket is in flight. */
+const recovering = async (deps: BabysitDeps, run: RunRecord): Promise<boolean> =>
+  isRecoverable(run) && (await deps.recoversFailures?.(run.repoPath).catch(() => true)) !== false;
+
+/** A stopped Run whose Ticket the tracker already calls done needs nobody. A failed read proves nothing. */
+const ticketDone = async (deps: BabysitDeps, run: RunRecord): Promise<boolean> =>
+  STOPPED.has(run.status) &&
+  (await deps.isTicketFinished?.(run.ticketRef).catch(() => false)) === true;
 const STOPPED = new Set(['failed', 'needs-human']);
 
 /** The Ticket's newest Run (a ref names one repository), or undefined when it has none. */
@@ -167,6 +181,11 @@ const babysitTicket = async (
     }
     deps.out(`${label}: still held at the deadline`);
     return { ticketRef, outcome: 'timed-out' };
+  } else if (run && (await ticketDone(deps, run))) {
+    deps.out(`${label}: Run ${short(run.id)} ${run.status}, but the Ticket is done`);
+    return { ticketRef, ...titled(run), outcome: 'merged', runId: run.id };
+  } else if (run && (await recovering(deps, run))) {
+    deps.out(`${label}: Run ${short(run.id)} failed, waiting for its Recovery Run`);
   } else if (!run || STOPPED.has(run.status)) {
     // A Run that stopped is never retried by the factory: ask for a new one on the same branch.
     run = await deps.queueManualRun(ticketRef);
@@ -188,7 +207,11 @@ const babysitTicket = async (
         ticketRef,
       );
     }
-    if (current && STOPPED.has(current.status)) {
+    if (current && (await ticketDone(deps, current))) {
+      deps.out(`${label}: Run ${short(current.id)} ${current.status}, but the Ticket is done`);
+      return { ticketRef, ...titled(current), outcome: 'merged', runId: current.id };
+    }
+    if (current && STOPPED.has(current.status) && !(await recovering(deps, current))) {
       deps.out(`${label}: Run ${short(current.id)} ${current.status}`);
       const detail = detailOf(current);
       return {

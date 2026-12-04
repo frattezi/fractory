@@ -121,6 +121,39 @@ describe('doctor', () => {
     expect(findings[0]?.remedy).toContain(`fractory run ${run.ticketRef}`);
   });
 
+  it('does not call the owner for a stopped Run whose Ticket is done', async () => {
+    const failed = makeRun({ id: 'f2', repoPath: APP, status: 'failed' });
+    const asked = makeRun({
+      id: 'n2',
+      repoPath: APP,
+      ticketRef: 'github:me/app#2',
+      status: 'needs-human',
+      result: { outcome: 'needs-human', reason: 'needs-access', question: 'which key?' },
+    });
+    const findings = await doctor(
+      readers({
+        listRuns: async () => [failed, asked],
+        doneTickets: async () => new Set([failed.ticketRef, asked.ticketRef]),
+      }),
+    );
+    expect(findings.length).toBe(2);
+    expect(findings.every((f) => f.severity === 'informational')).toBe(true);
+  });
+
+  it('does not call the owner for a failure whose recovery is not spent', async () => {
+    const failed = (spent: boolean) =>
+      makeRun({
+        id: 'f3',
+        repoPath: APP,
+        status: 'failed',
+        failure: { kind: 'publish', recovery: { attempt: 2, of: 2, spent } },
+      });
+    const sev = async (run: RunRecord) =>
+      (await doctor(readers({ listRuns: async () => [run] }))).map((f) => f.severity);
+    expect(await sev(failed(false))).toEqual(['informational']);
+    expect(await sev(failed(true))).toEqual(['needs-owner']);
+  });
+
   it('reports a Run that exhausted its budget as run-failed, not needs-human', async () => {
     const run = makeRun({
       repoPath: APP,

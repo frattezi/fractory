@@ -91,7 +91,6 @@ export interface TickSummary {
   };
 }
 
-
 /**
  * Launch priority, before repositories take turns (`fairLaunchOrder`): what the owner asked for,
  * then follow-ups, Recoveries and Restacks (a stale stack holds back everything above it), then

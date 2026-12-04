@@ -2,8 +2,8 @@ import { dirname, resolve } from 'node:path';
 import { autoCleanThresholdGb } from '../cleanup/caches.ts';
 import type { Finding } from '../contracts/finding.ts';
 import type { HostState } from '../contracts/host-state.ts';
-import type { RepoConfig } from '../contracts/repo-config.ts';
-import { ACTIVE_STATUSES, type RunRecord } from '../contracts/run.ts';
+import { type RepoConfig, recoveryLimit } from '../contracts/repo-config.ts';
+import { ACTIVE_STATUSES, type RunRecord, isRecoverable } from '../contracts/run.ts';
 import type { TicketSource } from '../contracts/ticket.ts';
 import { readBlockers, resolveDependencies } from '../policy/dependencies.ts';
 import { formatHost, latestPerTicket, repoStatus } from '../status/status.ts';
@@ -27,6 +27,8 @@ export interface DoctorReaders {
   listRuns: () => Promise<RunRecord[]>;
   /** Run ids with an answer request waiting for the next tick. */
   listAnswerRequests: () => Promise<readonly string[]>;
+  /** The refs the repository's Tickets Snapshot shows as done; undefined when it cannot be read. */
+  doneTickets?: (config: RepoConfig) => Promise<ReadonlySet<string> | undefined>;
   /** The last tick's host state; `undefined` when none was written or it cannot be read. */
   readHostState: () => Promise<HostState | undefined>;
   /** The repository's tracker, for reads only. */
@@ -58,6 +60,8 @@ const runFindings = (input: {
   repos: string[];
   runs: RunRecord[];
   answeredRunIds: readonly string[];
+  /** Tickets the Tickets Snapshot shows as done. */
+  done: ReadonlySet<string>;
 }): Finding[] => {
   const { repoPath } = input;
   const status = repoStatus({
@@ -71,21 +75,29 @@ const runFindings = (input: {
   for (const n of status.needsHuman) {
     if (n.reason === 'budget-exhausted') continue;
     findings.push(
-      n.answered
+      input.done.has(n.ticketRef)
         ? {
             kind: 'needs-human',
             repoPath,
             severity: 'informational',
-            observed: `${n.ticketRef}: Run ${n.runId} stopped needs-human (${n.reason}) and has been answered: ${n.question}`,
-            remedy: 'Nothing to do: the next tick queues the Run that carries the answer.',
+            observed: `${n.ticketRef}: Run ${n.runId} stopped needs-human (${n.reason}) but the Ticket is done.`,
+            remedy: 'Nothing to do: the Ticket is finished.',
           }
-        : {
-            kind: 'needs-human',
-            repoPath,
-            severity: 'needs-owner',
-            observed: `${n.ticketRef}: Run ${n.runId} stopped needs-human (${n.reason}): ${n.question}`,
-            remedy: `Answer the question on Run ${n.runId} in Fractory Manager; the next tick continues ${n.ticketRef} with the answer.`,
-          },
+        : n.answered
+          ? {
+              kind: 'needs-human',
+              repoPath,
+              severity: 'informational',
+              observed: `${n.ticketRef}: Run ${n.runId} stopped needs-human (${n.reason}) and has been answered: ${n.question}`,
+              remedy: 'Nothing to do: the next tick queues the Run that carries the answer.',
+            }
+          : {
+              kind: 'needs-human',
+              repoPath,
+              severity: 'needs-owner',
+              observed: `${n.ticketRef}: Run ${n.runId} stopped needs-human (${n.reason}): ${n.question}`,
+              remedy: `Answer the question on Run ${n.runId} in Fractory Manager; the next tick continues ${n.ticketRef} with the answer.`,
+            },
     );
   }
   for (const run of latestPerTicket(input.runs, repoPath)) {
@@ -112,12 +124,18 @@ const runFindings = (input: {
       : silence
         ? ' (raise idleTimeoutSeconds in .fractory.json first if a command needs longer)'
         : '';
+    const recovering = isRecoverable(run) && recoveryLimit(input.config) > 0;
+    const finished = input.done.has(run.ticketRef);
     findings.push({
       kind: 'run-failed',
       repoPath,
-      severity: 'needs-owner',
+      severity: finished || recovering ? 'informational' : 'needs-owner',
       observed: `${run.ticketRef}: Run ${run.id} ${what}${detail}`,
-      remedy: `Read the log at ${run.logPath}, then \`fractory run ${run.ticketRef}\` to start the Ticket again on ${run.branch}${raise}.`,
+      remedy: finished
+        ? 'Nothing to do: the Ticket is done.'
+        : recovering
+          ? 'Nothing to do yet: the next tick starts a Recovery Run.'
+          : `Read the log at ${run.logPath}, then \`fractory run ${run.ticketRef}\` to start the Ticket again on ${run.branch}${raise}.`,
     });
   }
   return findings;
@@ -373,6 +391,8 @@ export const doctor = async (deps: DoctorReaders, only: string[] = []): Promise<
       } catch (error) {
         return [unreachable(repoPath, repoPath, error)];
       }
+      // A failed read proves nothing: with no snapshot, no Ticket counts as done.
+      const done = (await deps.doneTickets?.(config).catch(() => undefined)) ?? new Set<string>();
       const [tracker, worktrees, rebuild] = await Promise.all([
         trackerFindings({ repoPath, config, runs, host, deps }).catch((error: unknown) => [
           unreachable(repoPath, `The tracker of ${repoPath}`, error),
@@ -381,7 +401,7 @@ export const doctor = async (deps: DoctorReaders, only: string[] = []): Promise<
         rebuildFindings({ repoPath, repo, config, deps }),
       ]);
       return [
-        ...runFindings({ repoPath, config, repos: deps.repos, runs, answeredRunIds }),
+        ...runFindings({ repoPath, config, repos: deps.repos, runs, answeredRunIds, done }),
         ...prFindings(repoPath, runs),
         ...tracker,
         ...worktrees,
