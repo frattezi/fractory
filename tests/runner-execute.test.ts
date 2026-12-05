@@ -2089,3 +2089,42 @@ describe('ai-memory recall and capture', () => {
     expect(await readFile(t.record.logPath, 'utf8')).toContain('recall and capture unavailable');
   });
 });
+
+describe('executeRun worktree guard', () => {
+  it('locks the Run worktree after creating it, so no prune can delete its git entry', async () => {
+    const t = await setup({
+      git: (args) =>
+        args.includes('list') && args.includes('worktree')
+          ? `worktree ${join(t.dir, 'wt')}\n`
+          : undefined,
+    });
+    await executeRun('run1', t.deps);
+    const lock = t.calls.find((c) => c.args.includes('lock'));
+    expect(lock?.args).toEqual([
+      '-C',
+      join(t.dir, 'repo'),
+      'worktree',
+      'lock',
+      '--reason',
+      'fractory Run run1',
+      join(t.dir, 'wt'),
+    ]);
+  });
+
+  it('fails as infra, naming the folder, when an orphan worktree folder has no branch on the remote', async () => {
+    const t = await setup({ baseOnRemote: false });
+    const folder = join(t.dir, 'repo', '.sandcastle', 'worktrees', 'fractory-1');
+    await mkdir(folder, { recursive: true });
+    await mkdir(join(t.dir, 'repo', '.git', 'worktrees'), { recursive: true });
+    await writeFile(
+      join(folder, '.git'),
+      `gitdir: ${join(t.dir, 'repo', '.git', 'worktrees', 'fractory-1')}\n`,
+    );
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('failed');
+    expect(record.failure).toEqual({ kind: 'infra' });
+    expect(record.result).toMatchObject({ summary: expect.stringContaining(folder) });
+    expect(t.worktreeRequests).toEqual([]);
+    expect(await readFile(join(folder, '.git'), 'utf8')).toContain('gitdir:');
+  });
+});

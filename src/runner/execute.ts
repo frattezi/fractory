@@ -64,6 +64,7 @@ import { sandcastleAdapter } from './sandcastle.ts';
 import { isIdleTimeout, silenceSummary } from './silence.ts';
 import { findPullRequestTemplate } from './template.ts';
 import type { SandcastleAdapter } from './types.ts';
+import { lockWorktree, recoverOrphanWorktree } from './worktree-guard.ts';
 
 export interface ExecuteDeps {
   /** The tracker for the repo, or a factory given the repo's config. Part B builds the real one. */
@@ -286,6 +287,34 @@ class Executor {
 
   private async git(cwd: string, ...args: string[]): Promise<string> {
     return (await this.exec('git', args, { cwd })).stdout.trim();
+  }
+
+  private readonly runProcess = async (file: string, args: string[]): Promise<string> =>
+    (await this.exec(file, args)).stdout;
+
+  /**
+   * Sandcastle's worktree for the Run's branch, after any orphan folder an earlier Run left is
+   * dealt with, locked so no `git worktree prune` (on the host or in a sandbox) deletes its entry.
+   */
+  private async prepareWorktree(
+    record: RunRecord,
+    sandcastle: SandcastleAdapter,
+    remote: string,
+    baseRef: string,
+  ) {
+    const { repoPath, branch } = record;
+    if (await recoverOrphanWorktree(this.runProcess, { repoPath, branch, remote })) {
+      await this.log(record, `re-creating the worktree of ${branch}: its git entry was lost`);
+    }
+    const worktree = await sandcastle.createWorktree({ repoPath, branch, baseRef });
+    const locked = await lockWorktree(
+      this.runProcess,
+      repoPath,
+      worktree.worktreePath,
+      `fractory Run ${record.id}`,
+    ).catch(() => false);
+    if (!locked) await this.log(record, `could not lock the worktree ${worktree.worktreePath}`);
+    return worktree;
   }
 
   /**
@@ -1394,11 +1423,7 @@ class Executor {
 
     const sandcastle = this.deps.sandcastle ?? (await sandcastleAdapter());
     // A branch cleanup deleted locally is recreated from the pushed one, never from the base.
-    const worktree = await sandcastle.createWorktree({
-      repoPath: record.repoPath,
-      branch,
-      baseRef: branchRef,
-    });
+    const worktree = await this.prepareWorktree(record, sandcastle, remote, branchRef);
     const cwd = worktree.worktreePath;
     record = await this.registry.update(record.id, { worktreePath: cwd });
     const head = await this.git(cwd, 'rev-parse', 'HEAD');
@@ -1632,11 +1657,7 @@ class Executor {
     }
     const extraMounts: MountConfig[] = [];
     const sandcastle = this.deps.sandcastle ?? (await sandcastleAdapter());
-    const worktree = await sandcastle.createWorktree({
-      repoPath: record.repoPath,
-      branch: record.branch,
-      baseRef,
-    });
+    const worktree = await this.prepareWorktree(record, sandcastle, target.remote, baseRef);
     const rulesOf = new Map<string | undefined, { path: string; content: string }[]>();
     for (const [name, found] of equipment) {
       if (found instanceof ContextProfileError) continue;
