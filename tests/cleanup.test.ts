@@ -20,8 +20,10 @@ const setup = async (remotes = ORIGIN_IS_APP) => {
   const dirty = new Set<string>();
   let stacked: { number: number }[] = [];
   let editFails = false;
+  let listing = '';
   const exec: Exec = async (_cmd, args) => {
     calls.push(args);
+    if (args.includes('worktree') && args.includes('list')) return listing;
     if (args.includes('status')) return dirty.has(args[1] as string) ? ' M file.ts\n' : '';
     if (args.includes('remote')) return remotes;
     if (args[0] === 'pr' && args[1] === 'list') return JSON.stringify(stacked);
@@ -55,6 +57,10 @@ const setup = async (remotes = ORIGIN_IS_APP) => {
     dirty,
     deps,
     removals,
+    /** What `git worktree list --porcelain` prints. */
+    listWorktrees: (porcelain: string) => {
+      listing = porcelain;
+    },
     stackOn: (prs: { number: number }[], fails = false) => {
       stacked = prs;
       editFails = fails;
@@ -228,5 +234,56 @@ describe('cleanup', () => {
       }),
     );
     expect((await cleanup(s.deps)).removed).toEqual([]);
+  });
+
+  it('unlocks a worktree before removing it', async () => {
+    const s = await setup();
+    await s.registry.write(makeRun({ worktreePath: s.worktree, prUrl: PR_URL }));
+    s.gh.prs.set(PR_URL, makePr({ state: 'MERGED' }));
+    await cleanup(s.deps);
+    const unlock = s.calls.findIndex((a) => a.includes('unlock'));
+    expect(s.calls[unlock]).toEqual(['-C', '/repo/app', 'worktree', 'unlock', s.worktree]);
+    expect(unlock).toBeLessThan(s.calls.findIndex((a) => a.includes('remove')));
+  });
+
+  it("locks an active Run's worktree before pruning, so the prune keeps its entry", async () => {
+    const s = await setup();
+    await s.registry.write(makeRun({ status: 'running', worktreePath: s.worktree }));
+    s.listWorktrees(`worktree /repo/app\nHEAD abc\n\nworktree ${s.worktree}\nHEAD abc\n`);
+    await cleanup(s.deps);
+    const lock = s.calls.findIndex((a) => a.includes('lock'));
+    expect(s.calls[lock]).toEqual([
+      '-C',
+      '/repo/app',
+      'worktree',
+      'lock',
+      '--reason',
+      'fractory: an active Run',
+      s.worktree,
+    ]);
+    expect(lock).toBeLessThan(s.calls.findIndex((a) => a.includes('prune')));
+  });
+
+  it('prunes without locking again when the active worktree is already locked', async () => {
+    const s = await setup();
+    await s.registry.write(makeRun({ status: 'queued', worktreePath: s.worktree }));
+    s.listWorktrees(`worktree ${s.worktree}\nHEAD abc\nlocked fractory Run r1\n`);
+    await cleanup(s.deps);
+    expect(s.calls.some((a) => a.includes('lock'))).toBe(false);
+    expect(s.calls.at(-1)).toEqual(['-C', '/repo/app', 'worktree', 'prune']);
+  });
+
+  it("skips the prune when an active Run's entry is damaged, and still prunes other repos", async () => {
+    const s = await setup();
+    s.deps.factory.repos = ['/repo/app', '/repo/other'];
+    await s.registry.write(makeRun({ status: 'running', worktreePath: s.worktree }));
+    s.listWorktrees('worktree /repo/app\nHEAD abc\n');
+    await cleanup(s.deps);
+    expect(s.calls.filter((a) => a.includes('prune'))).toEqual([
+      ['-C', '/repo/other', 'worktree', 'prune'],
+    ]);
+    expect(s.deps.log.lines.join('\n')).toContain(
+      `git worktree prune skipped in /repo/app: the git entry of an active Run's worktree could not be locked (${s.worktree})`,
+    );
   });
 });

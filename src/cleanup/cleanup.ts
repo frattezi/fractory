@@ -7,6 +7,7 @@ import type { Exec } from '../github/exec.ts';
 import type { Gh } from '../github/gh.ts';
 import type { RunRegistry } from '../registry/registry.ts';
 import { remoteFor, repoOfPrUrl } from '../runner/remote.ts';
+import { lockWorktree, unlockWorktree } from '../runner/worktree-guard.ts';
 import type { Logger } from '../trigger/support.ts';
 
 export interface CleanupDeps {
@@ -109,6 +110,34 @@ const pathExists = (path: string): Promise<boolean> =>
   );
 
 /**
+ * Locks the worktree of every queued or running Run in `repo`, so `git worktree prune` keeps its
+ * entry, and returns those it could not lock. Prune deletes an entry whose `gitdir` is missing, so
+ * a damaged entry under a live Run must make the whole prune wait: the Run may still need it.
+ */
+const unlockedActiveWorktrees = async (
+  deps: CleanupDeps,
+  runs: RunRecord[],
+  repo: string,
+): Promise<string[]> => {
+  const paths = new Set(
+    runs
+      .filter(
+        (run) => run.repoPath === repo && (run.status === 'queued' || run.status === 'running'),
+      )
+      .flatMap((run) => (run.worktreePath === undefined ? [] : [resolve(run.worktreePath)]))
+      .filter((path) => path !== resolve(repo)),
+  );
+  const unprotected: string[] = [];
+  for (const path of paths) {
+    const locked = await lockWorktree(deps.exec, repo, path, 'fractory: an active Run').catch(
+      () => false,
+    );
+    if (!locked) unprotected.push(path);
+  }
+  return unprotected;
+};
+
+/**
  * Deletes a Run's worktree only when it is clean and its PR is merged, or when the Run failed more
  * than `staleWorktreeDays` ago. Worktrees are matched by the recorded `worktreePath`, never by name.
  * A failed read (PR state, git status) proves nothing, so it skips and tries again next time.
@@ -184,6 +213,7 @@ export const cleanup = async (deps: CleanupDeps): Promise<CleanupResult> => {
         continue;
       }
 
+      await unlockWorktree(deps.exec, latest.repoPath, path);
       await deps.exec('git', [
         '-C',
         latest.repoPath,
@@ -204,6 +234,13 @@ export const cleanup = async (deps: CleanupDeps): Promise<CleanupResult> => {
 
   for (const repo of factory.repos) {
     try {
+      const unprotected = await unlockedActiveWorktrees(deps, runs, repo);
+      if (unprotected.length > 0) {
+        log.warn(
+          `git worktree prune skipped in ${repo}: the git entry of an active Run's worktree could not be locked (${unprotected.join(', ')})`,
+        );
+        continue;
+      }
       await deps.exec('git', ['-C', repo, 'worktree', 'prune']);
     } catch (error) {
       log.warn(`git worktree prune failed in ${repo}: ${(error as Error).message}`);
