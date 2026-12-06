@@ -8,22 +8,32 @@ const setupFailure = new Error(
 describe('retrySandboxSetup', () => {
   it('retries once when sandbox setup fails', async () => {
     let calls = 0;
-    const result = await retrySandboxSetup(async () => {
-      calls++;
-      if (calls === 1) throw setupFailure;
-      return 'ok';
-    });
+    const retried: unknown[] = [];
+    const result = await retrySandboxSetup(
+      async () => {
+        calls++;
+        if (calls === 1) throw setupFailure;
+        return 'ok';
+      },
+      (error) => retried.push(error),
+      0,
+    );
     expect(result).toBe('ok');
     expect(calls).toBe(2);
+    expect(retried).toEqual([setupFailure]);
   });
 
   it('fails the Run when the retry fails too', async () => {
     let calls = 0;
     await expect(
-      retrySandboxSetup(async () => {
-        calls++;
-        throw setupFailure;
-      }),
+      retrySandboxSetup(
+        async () => {
+          calls++;
+          throw setupFailure;
+        },
+        undefined,
+        0,
+      ),
     ).rejects.toBe(setupFailure);
     expect(calls).toBe(2);
   });
@@ -37,5 +47,30 @@ describe('retrySandboxSetup', () => {
       }),
     ).rejects.toThrow('agent crashed');
     expect(calls).toBe(1);
+  });
+});
+
+describe('wrapWorktree', () => {
+  it('retries a flow worktree.run that hits the setup failure once', async () => {
+    const { wrapWorktree } = await import('../src/runner/execute.ts');
+    let calls = 0;
+    const worktree = {
+      run: async () => {
+        calls++;
+        if (calls === 1) throw setupFailure;
+        return { stdout: '', iterations: [] };
+      },
+    };
+    const retried: unknown[] = [];
+    const tracked = wrapWorktree(
+      worktree as never,
+      60,
+      () => {},
+      () => {},
+      (error) => retried.push(error),
+    );
+    await tracked.run({} as never);
+    expect(calls).toBe(2);
+    expect(retried).toEqual([setupFailure]);
   });
 });

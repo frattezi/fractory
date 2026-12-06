@@ -60,7 +60,7 @@ import {
 } from './prompt.ts';
 import { isHookRefusal, processOutput, withPublishLock } from './push.ts';
 import { remoteFor } from './remote.ts';
-import { sandcastleAdapter } from './sandcastle.ts';
+import { retrySandboxSetup, sandcastleAdapter } from './sandcastle.ts';
 import { isIdleTimeout, silenceSummary } from './silence.ts';
 import { findPullRequestTemplate } from './template.ts';
 import type { SandcastleAdapter } from './types.ts';
@@ -164,20 +164,25 @@ const leftoverSubject = (record: RunRecord, config: RepoConfig): string => {
  * The real worktree, except `run` reports the agent session id of the latest iteration, counts
  * its iterations and gets the repository's idle timeout unless the flow passed its own.
  */
-const wrapWorktree = (
+export const wrapWorktree = (
   worktree: Worktree,
   idleTimeoutSeconds: number,
   onSession: (id: string) => void,
   onIterations: (count: number) => void,
+  onSetupRetry: (error: unknown) => void,
 ): Worktree =>
   new Proxy(worktree, {
     get(target, prop) {
       if (prop === 'run') {
         return async (options: Parameters<Worktree['run']>[0]) => {
-          const result = await target.run({
-            ...options,
-            idleTimeoutSeconds: options.idleTimeoutSeconds ?? idleTimeoutSeconds,
-          });
+          const result = await retrySandboxSetup(
+            () =>
+              target.run({
+                ...options,
+                idleTimeoutSeconds: options.idleTimeoutSeconds ?? idleTimeoutSeconds,
+              }),
+            onSetupRetry,
+          );
           onIterations(result.iterations.length);
           const id = [...result.iterations].reverse().find((i) => i.sessionId)?.sessionId;
           if (id) onSession(id);
@@ -1826,6 +1831,12 @@ class Executor {
       },
       (count) => {
         iterationsUsed += count;
+      },
+      (error) => {
+        void this.log(
+          record,
+          `sandbox setup failed, retrying once: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
+        );
       },
     );
     const stack =
