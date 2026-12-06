@@ -7,14 +7,27 @@ export const isSandboxSetupFailure = (error: unknown): boolean =>
   );
 
 /**
- * Runs `attempt`, once more if sandbox setup failed. The cause of that failure (exit 128 from
- * `git config --global user.name` in the sandbox) could not be reproduced, so it is retried.
+ * Runs `attempt`, once more after a short pause if sandbox setup failed. Setup runs
+ * `git config --global ...` inside the container, and git reads every config file on any
+ * `git config` call made in a repository, including the repository's own `.git/config`. For a Run
+ * that file is the host's `.git` bind-mounted into the container and shared by every Run of the
+ * repository; another Run (or the host: worktree add, push writing `branch.*`) rewriting it through
+ * git's lock-and-rename while the container reads it over the Docker file share gives exit 128
+ * "unknown error occurred while reading the configuration files". This is the likely cause, not a
+ * reproduced one; the write is brief, so a retry passes. Upgrade path: setup in Sandcastle should
+ * run outside the repository or pass identity through the GIT_AUTHOR and GIT_COMMITTER env vars.
  */
-export const retrySandboxSetup = async <T>(attempt: () => Promise<T>): Promise<T> => {
+export const retrySandboxSetup = async <T>(
+  attempt: () => Promise<T>,
+  onRetry?: (error: unknown) => void,
+  delayMs = 2000,
+): Promise<T> => {
   try {
     return await attempt();
   } catch (error) {
     if (!isSandboxSetupFailure(error)) throw error;
+    onRetry?.(error);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
     return attempt();
   }
 };
