@@ -27,6 +27,7 @@ export const personalRepo: RepoConfig = {
   baseBranch: 'main',
   maxIterations: 10,
   idleTimeoutSeconds: 1800,
+  prePushHook: 'sandbox',
   flow: 'build',
 };
 export const workRepo: RepoConfig = { ...personalRepo, mode: 'work' };

@@ -97,6 +97,7 @@ const setup = async (options: Options = {}) => {
     sandboxImage: 'chores:latest',
     maxIterations: 3,
     idleTimeoutSeconds: 1800,
+    prePushHook: 'sandbox',
     flow: 'build',
   };
   const files = options.files ?? { 'scripts/report.sh': 'echo hi' };

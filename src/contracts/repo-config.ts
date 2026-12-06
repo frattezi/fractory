@@ -91,6 +91,11 @@ export const RepoConfigSchema = z
       .positive()
       .max(MAX_IDLE_TIMEOUT_SECONDS)
       .default(DEFAULT_IDLE_TIMEOUT_SECONDS),
+    /**
+     * Where the repository's own `pre-push` hook runs when a Run publishes: `sandbox` (default) in
+     * a container of the Run's image under its CPU share, `host` for a hook that needs the host.
+     */
+    prePushHook: z.enum(['sandbox', 'host']).default('sandbox'),
     /** The flow a Run executes: a file `flows/<flow>.ts` in Fractory. */
     flow: z
       .string()
