@@ -65,6 +65,10 @@ interface Setup {
   failOn?: (file: string, args: string[]) => boolean;
   /** What a `git push` throws, as execFile's error does: with the process's stdout and stderr. */
   pushError?: { stdout?: string; stderr?: string };
+  /** The repository has its own pre-push hook at `/repo/.git/hooks/pre-push`. */
+  repoHook?: boolean;
+  /** What `docker run` (the hook in the sandbox) throws, as execFile's error does. */
+  dockerError?: { stdout?: string; stderr?: string; code?: number };
   /** Keychain items present, by service. Default: the Claude items for both accounts. */
   keychain?: Record<string, string>;
   sandcastleEnv?: string;
@@ -82,6 +86,8 @@ interface Setup {
   /** Answers a `gh` call before the defaults do, when it returns a string. */
   gh?: (args: string[]) => string | undefined;
 }
+
+const REPO_HOOK = '/repo/.git/hooks/pre-push';
 
 const setup = async (options: Setup = {}) => {
   const dir = await mkdtemp(join(tmpdir(), 'exec-'));
@@ -110,6 +116,8 @@ const setup = async (options: Setup = {}) => {
     calls.push({ file, args, cwd: opts?.cwd });
     if (options.pushError && args.includes('push'))
       throw Object.assign(new Error('Command failed: git push'), options.pushError);
+    if (file === 'docker' && options.dockerError)
+      throw Object.assign(new Error('Command failed: docker run'), options.dockerError);
     if (options.failOn?.(file, args)) throw new Error(`${file} ${args[0]} failed`);
     const key = `${file} ${args.join(' ')}`;
     if (file === 'security') {
@@ -123,6 +131,7 @@ const setup = async (options: Setup = {}) => {
       file === 'git' ? options.git?.(args) : file === 'gh' ? options.gh?.(args) : undefined;
     if (custom !== undefined) return out(custom);
     if (key.includes('--absolute-git-dir')) return out(gitDir);
+    if (options.repoHook && key.includes('--git-common-dir')) return out('/repo/.git');
     if (key.includes('--git-path')) return out('/repo/.git/hooks/pre-push');
     if (key === 'git remote get-url origin') return out('https://github.com/me/repo.git\n');
     if (key === 'git remote -v')
@@ -240,7 +249,8 @@ const setup = async (options: Setup = {}) => {
     sandcastle,
     lockDir: dir,
     hostSkillsDir: '/host/skills',
-    pathExists: async (path) => path.startsWith('/host/skills/'),
+    pathExists: async (path) =>
+      path.startsWith('/host/skills/') || (options.repoHook === true && path === REPO_HOOK),
     transcripts: { index: async () => new Map(), lines: async function* () {} },
   };
   const hookScript = () => readFile(join(gitDir, 'fractory-hooks', 'pre-push'), 'utf8');
@@ -1992,6 +2002,51 @@ describe('executeRun when the push fails', () => {
     const record = await executeRun('run1', t.deps);
     expect(record.status).toBe('failed');
     expect(await hookRun(t)).toHaveLength(0);
+  });
+});
+
+describe('executeRun with a repository pre-push hook', () => {
+  const dockerCalls = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.calls.filter((c) => c.file === 'docker');
+
+  it('runs the hook in the sandbox, then pushes from the host', async () => {
+    const t = await setup({ repoHook: true });
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('done');
+    const [run] = dockerCalls(t);
+    expect(run?.args).toEqual(expect.arrayContaining(['sandcastle:test', REPO_HOOK]));
+    expect(pushed(t.calls)).toHaveLength(1);
+    expect(await t.hookScript()).toContain("repo_hook=''");
+  });
+
+  it('pushes nothing and queues a follow-up when the hook fails in the sandbox', async () => {
+    const t = await setup({
+      repoHook: true,
+      dockerError: { stdout: '1 failed: test_cuts', code: 1 },
+    });
+    const record = await executeRun('run1', t.deps);
+    expect(record.status).toBe('failed');
+    expect(pushed(t.calls)).toHaveLength(0);
+    expect(JSON.stringify(record.result)).toContain('1 failed: test_cuts');
+    const all = await t.registry.list();
+    expect(all.filter((r) => r.trigger.kind === 'hook-refused')).toHaveLength(1);
+  });
+
+  it('does not take docker for a failure of docker itself', async () => {
+    const t = await setup({ repoHook: true, dockerError: { stderr: 'daemon down', code: 125 } });
+    await executeRun('run1', t.deps);
+    expect(pushed(t.calls)).toHaveLength(0);
+    expect((await t.registry.list()).filter((r) => r.trigger.kind === 'hook-refused')).toHaveLength(
+      0,
+    );
+  });
+
+  it('leaves the hook to the host push when the repository opts out', async () => {
+    const t = await setup({ repoHook: true, configExtra: { prePushHook: 'host' } });
+    await executeRun('run1', t.deps);
+    expect(dockerCalls(t)).toHaveLength(0);
+    expect(pushed(t.calls)).toHaveLength(1);
+    expect(await t.hookScript()).toContain(`repo_hook='${REPO_HOOK}'`);
   });
 });
 
