@@ -12,6 +12,7 @@ export interface LimitCheck {
   /** The `resources` key the reading is checked against. */
   key:
     | 'maxLoadPerCore'
+    | 'maxLoadAvgPerCore'
     | 'minHostMemoryFreeGb'
     | 'maxSwapOutMbPerSec'
     | 'minDockerMemoryFreeGb'
@@ -119,6 +120,7 @@ export const readLimits = async (
       check('minDockerMemoryFreeGb', 'dockerMemoryFreeGb', 'Docker memory free', 'GB', 'min'),
       check('minDiskFreeGb', 'diskFreeGb', 'Disk free', 'GB', 'min'),
       check('maxSwapOutMbPerSec', 'swapOutMbPerSec', 'Host swap-out', 'MB/s', 'max'),
+      check('maxLoadAvgPerCore', 'loadAvgPerCore', 'Load average', 'per core', 'max'),
     ],
     docker: {
       reachable: reachable ?? null,

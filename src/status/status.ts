@@ -268,6 +268,7 @@ export const formatHost = (host: HostState | undefined, now: Date): string => {
   if (r) {
     const parts = [
       r.loadPerCore !== undefined && `CPU load ${r.loadPerCore.toFixed(2)} per core`,
+      r.loadAvgPerCore !== undefined && `load average ${r.loadAvgPerCore.toFixed(2)} per core`,
       r.hostMemoryFreeGb !== undefined && `host memory ${r.hostMemoryFreeGb.toFixed(1)} GB free`,
       r.dockerMemoryFreeGb !== undefined &&
         `Docker memory ${r.dockerMemoryFreeGb.toFixed(1)} GB free`,
