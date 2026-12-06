@@ -45,7 +45,7 @@ import { pullRequestTitleFor, queueRun } from '../trigger/queue.ts';
 import { memoryScopeOf } from './ai-memory.ts';
 import { MissingCredentialError, refuseEnvCredentials, resolveCredentials } from './credentials.ts';
 import { type Exec, FRACTORY_ROOT, defaultExec } from './exec.ts';
-import { installPrePushHook } from './hook.ts';
+import { HookFailed, installPrePushHook, runHookInSandbox } from './hook.ts';
 import { prepareMemoryEquipment } from './memory-equipment.ts';
 import { type FetchMemoryPages, defaultFetchMemoryPages, selectMemory } from './memory.ts';
 import {
@@ -279,7 +279,10 @@ class Executor {
         activity: {
           name,
           since: new Date().toISOString(),
-          ...(steps && { steps, ...(step !== undefined && step >= 0 && { step }) }),
+          ...(steps && {
+            steps,
+            ...(step !== undefined && step >= 0 && { step }),
+          }),
         },
       })
       .catch(() => undefined);
@@ -306,7 +309,11 @@ class Executor {
     if (await recoverOrphanWorktree(this.runProcess, { repoPath, branch, remote })) {
       await this.log(record, `re-creating the worktree of ${branch}: its git entry was lost`);
     }
-    const worktree = await sandcastle.createWorktree({ repoPath, branch, baseRef });
+    const worktree = await sandcastle.createWorktree({
+      repoPath,
+      branch,
+      baseRef,
+    });
     const locked = await lockWorktree(
       this.runProcess,
       repoPath,
@@ -586,7 +593,11 @@ class Executor {
     );
     const origin = toml
       ? undefined
-      : (await this.exec('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })).stdout;
+      : (
+          await this.exec('git', ['remote', 'get-url', 'origin'], {
+            cwd: worktreePath,
+          })
+        ).stdout;
     const scope = memoryScopeOf(toml, origin);
     if (scope === undefined) throw new Error('no ai-memory project for this repository');
     return scope;
@@ -598,7 +609,9 @@ class Executor {
       return await prepareMemoryEquipment({
         runDir: join(dirname(record.logPath), `${record.id}.ai-memory`),
         scope: await this.memoryScope(worktreePath),
-        ...(this.deps.memoryDataDir !== undefined && { dataDir: this.deps.memoryDataDir }),
+        ...(this.deps.memoryDataDir !== undefined && {
+          dataDir: this.deps.memoryDataDir,
+        }),
       });
     } catch {
       await this.log(record, 'ai-memory recall and capture unavailable; Run goes without them');
@@ -1093,7 +1106,11 @@ class Executor {
             {
               ticketRef: record.ticketRef,
               repoPath: record.repoPath,
-              trigger: { kind: 'hook-refused', runId: record.id, headSha: error.headSha },
+              trigger: {
+                kind: 'hook-refused',
+                runId: record.id,
+                headSha: error.headSha,
+              },
               branch: record.branch,
               ...(record.ticketTitle === undefined ? {} : { ticketTitle: record.ticketTitle }),
               ...(record.baseBranch === undefined ? {} : { baseBranch: record.baseBranch }),
@@ -1139,6 +1156,7 @@ class Executor {
     adoptedLease?: string,
     /** The base was already moved to the repository's base (a conflict the agent resolved). */
     movedAlready = false,
+    sandboxHook?: { path: string; gitDir: string },
   ): Promise<string> {
     const repoArgs = target.repo ? ['--repo', target.repo] : [];
     await this.setActivity(queued.id, 'Publishing');
@@ -1171,6 +1189,35 @@ class Executor {
             `commit ${sha.slice(0, 8)} message is not allowed in Work Mode (${matches.join(', ')}); not pushed`,
           );
         }
+      }
+    }
+
+    if (
+      sandboxHook &&
+      config.sandboxImage !== undefined &&
+      (await (this.deps.pathExists ?? pathExists)(sandboxHook.path))
+    ) {
+      const headSha = await this.git(worktree, 'rev-parse', record.branch);
+      const url = (
+        await this.exec('git', ['remote', 'get-url', target.remote], {
+          cwd: worktree,
+        })
+      ).stdout.trim();
+      try {
+        await runHookInSandbox({
+          exec: this.exec,
+          image: config.sandboxImage,
+          cpus: this.deps.cpus,
+          worktreePath: worktree,
+          hook: sandboxHook,
+          branch: record.branch,
+          headSha,
+          remote: target.remote,
+          url,
+        });
+      } catch (error) {
+        if (error instanceof HookFailed) throw new HookRefused(error.output, headSha);
+        throw error;
       }
     }
 
@@ -1750,10 +1797,11 @@ class Executor {
       startLeft = updated.left;
       adoptedLease = updated.lease ?? updated.left?.lease;
     }
-    const { hooksDir } = await installPrePushHook({
+    const { hooksDir, sandboxHook } = await installPrePushHook({
       worktreePath: worktree.worktreePath,
       baseBranch: config.baseBranch,
       runBaseBranch: record.baseBranch,
+      repoHook: config.prePushHook,
       exec: this.exec,
     });
     record = await this.registry.update(record.id, {
@@ -1954,6 +2002,7 @@ class Executor {
           target,
           lease,
           moved,
+          sandboxHook,
         );
       let prUrl: string;
       try {
