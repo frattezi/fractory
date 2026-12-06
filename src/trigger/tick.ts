@@ -830,6 +830,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
         const load = await readHost();
         readings = {
           ...(load.loadPerCore !== undefined && { loadPerCore: load.loadPerCore }),
+          ...(load.loadAvgPerCore !== undefined && { loadAvgPerCore: load.loadAvgPerCore }),
           ...(load.hostMemoryFreeGb !== undefined && { hostMemoryFreeGb: load.hostMemoryFreeGb }),
           ...(load.swapOutMbPerSec !== undefined && { swapOutMbPerSec: load.swapOutMbPerSec }),
           ...(load.dockerMemoryFreeGb !== undefined && {

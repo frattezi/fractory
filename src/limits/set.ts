@@ -5,6 +5,7 @@ import { type FactoryConfig, FactoryConfigSchema } from '../contracts/factory-co
 /** The keys `fractory limits set` may change: the Host Limits plus `maxConcurrentRuns`. */
 export const LIMIT_KEYS = [
   'maxLoadPerCore',
+  'maxLoadAvgPerCore',
   'minHostMemoryFreeGb',
   'maxSwapOutMbPerSec',
   'minDockerMemoryFreeGb',
@@ -64,6 +65,13 @@ export const LIMIT_RANGES: Record<LimitKey, RangeEntry> = {
     integer: false,
     min: 0.1,
     max: () => ({ value: 1, from: 'every core busy' }),
+    dependsOn: [],
+  },
+  maxLoadAvgPerCore: {
+    resource: true,
+    integer: false,
+    min: 0.1,
+    max: () => ({ value: 10, from: 'ten runnable processes per core' }),
     dependsOn: [],
   },
   minHostMemoryFreeGb: {

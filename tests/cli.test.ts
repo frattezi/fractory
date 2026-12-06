@@ -312,6 +312,7 @@ describe('fractory CLI', () => {
     const path = join(dir, 'config.json');
     expect((await loadFactoryConfig(path)).resources).toEqual({
       maxLoadPerCore: 0.75,
+      maxLoadAvgPerCore: 2,
       minHostMemoryFreeGb: 2,
       maxSwapOutMbPerSec: 20,
       minDockerMemoryFreeGb: 1,

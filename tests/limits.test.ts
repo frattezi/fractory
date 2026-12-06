@@ -26,6 +26,7 @@ const held: HostState = {
 const readers = (over: Partial<LimitsReaders> = {}): LimitsReaders => ({
   hostLoad: async () => ({
     loadPerCore: 0.5,
+    loadAvgPerCore: 3.64,
     hostMemoryFreeGb: 6,
     swapOutMbPerSec: 45,
     dockerMemoryFreeGb: 0.8,
@@ -85,6 +86,15 @@ describe('readLimits', () => {
         reading: 45,
         status: 'holds',
       },
+      {
+        key: 'maxLoadAvgPerCore',
+        label: 'Load average',
+        unit: 'per core',
+        bound: 'max',
+        limit: 2,
+        reading: 3.64,
+        status: 'holds',
+      },
     ]);
     expect(report.docker).toEqual({ reachable: true, status: 'ok' });
     const text = formatLimits(report, now);
@@ -104,6 +114,7 @@ describe('readLimits', () => {
     expect(report.checks.map((c) => c.status)).toEqual([
       'ok',
       'ok',
+      'unknown',
       'unknown',
       'unknown',
       'unknown',

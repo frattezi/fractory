@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readFile, statfs } from 'node:fs/promises';
-import { cpus, homedir, platform, totalmem } from 'node:os';
+import { cpus, homedir, loadavg, platform, totalmem } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ResourceLimits } from '../contracts/factory-config.ts';
 
@@ -13,6 +13,11 @@ export interface HostLoad {
    * half the CPU sat idle.
    */
   loadPerCore?: number;
+  /**
+   * The 1-minute load average divided by the core count, uncapped: 1 is one runnable process per
+   * core, 4 is badly oversubscribed. Unlike `loadPerCore` it sees queued work, not only busy time.
+   */
+  loadAvgPerCore?: number;
   /**
    * Memory the system can hand out without swapping, in GB: free plus purgeable and file-cache
    * pages on macOS (`vm_stat`), `MemAvailable` on Linux; macOS's `kern.memorystatus_level` when
@@ -62,6 +67,11 @@ export const checkResources = (load: HostLoad, limits: ResourceLimits): Resource
   if (load.loadPerCore !== undefined && load.loadPerCore > limits.maxLoadPerCore) {
     reasons.push(`CPU load ${load.loadPerCore.toFixed(2)} per core > ${limits.maxLoadPerCore}`);
   }
+  if (load.loadAvgPerCore !== undefined && load.loadAvgPerCore > limits.maxLoadAvgPerCore) {
+    reasons.push(
+      `load average ${load.loadAvgPerCore.toFixed(2)} per core > ${limits.maxLoadAvgPerCore}`,
+    );
+  }
   return reasons.length === 0 ? { ok: true } : { ok: false, reason: reasons.join('; ') };
 };
 
@@ -104,6 +114,8 @@ export interface HostOs {
   /** One entry per core. */
   cpuTimes: () => CpuTimes[];
   sleep: (ms: number) => Promise<unknown>;
+  /** 1-minute load average; absent in tests that do not read it. */
+  loadAvg1?: () => number;
   totalmem: () => number;
   /** Memory pressure now; absent in tests, and then macOS's `kern.memorystatus_level` is used. */
   vm?: () => Promise<VmSample>;
@@ -179,6 +191,7 @@ export const readDisk = async (path = homedir()): Promise<{ freeGb: number; tota
 
 const realOs: HostOs = {
   cpuTimes: () => cpus().map((c) => c.times),
+  loadAvg1: () => loadavg()[0] ?? Number.NaN,
   sleep,
   totalmem,
   vm: readVm,
@@ -257,6 +270,15 @@ export const readHostLoad = async (
   const { busy, vm, swapOutMbPerSec } = await sample;
   if (vm?.availableGb !== undefined) load.hostMemoryFreeGb = vm.availableGb;
   if (swapOutMbPerSec !== undefined) load.swapOutMbPerSec = swapOutMbPerSec;
+  try {
+    const avg = os.loadAvg1?.();
+    const cores = os.cpuTimes().length;
+    if (avg !== undefined && Number.isFinite(avg) && avg >= 0 && cores > 0) {
+      load.loadAvgPerCore = avg / cores;
+    }
+  } catch {
+    // Unreadable: the load average stays unknown and never holds the queue.
+  }
   return busy === undefined ? load : { loadPerCore: busy, ...load };
 };
 

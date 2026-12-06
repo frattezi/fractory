@@ -15,6 +15,11 @@ export const ResourceLimitsSchema = z.object({
    * core, sampled over a second (0..1).
    */
   maxLoadPerCore: z.number().positive().default(0.75),
+  /**
+   * Hold new Runs while the 1-minute load average per core is above this (uncapped: 4 means four
+   * runnable processes per core).
+   */
+  maxLoadAvgPerCore: z.number().positive().default(2),
   /** Hold new Runs while the computer has less free memory than this, in GB. */
   minHostMemoryFreeGb: z.number().min(0).default(2),
   /** Hold new Runs while the computer swaps out more than this, in MB/s over a short sample. */

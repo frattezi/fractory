@@ -131,6 +131,7 @@ way you change one:
 - `maxConcurrentRuns` — how many Runs may run at once
 - `maxLaunchesPerTick` — how many may start in a single tick
 - `cpusPerRun` — CPU share each Run's container gets
+- `maxLoadAvgPerCore` — 1-minute load average per core (uncapped) above which the queue Holds
 - `maxLoadPerCore` — load average per core above which the queue Holds
 - `minHostMemoryFreeGb` — host memory that must stay free
 - `minDockerMemoryFreeGb` — Docker memory that must stay free

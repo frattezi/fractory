@@ -99,6 +99,7 @@ describe('host resources', () => {
   it('has the Spec defaults', () => {
     expect(limits).toEqual({
       maxLoadPerCore: 0.75,
+      maxLoadAvgPerCore: 2,
       minHostMemoryFreeGb: 2,
       maxSwapOutMbPerSec: 20,
       minDockerMemoryFreeGb: 1,
@@ -125,6 +126,21 @@ describe('host resources', () => {
     expect(
       checkResources({ loadPerCore: 2, hostMemoryFreeGb: 1, dockerMemoryFreeGb: 0.5 }, limits),
     ).toMatchObject({ ok: false, reason: expect.stringMatching(/Docker.*host.*CPU/) });
+  });
+
+  it('holds on the load average per core even when the busy fraction is under its limit', () => {
+    expect(
+      checkResources({ ...roomy, loadPerCore: 0.93, loadAvgPerCore: 1.5 }, limits),
+    ).toMatchObject({
+      ok: false,
+      reason: 'CPU load 0.93 per core > 0.75',
+    });
+    expect(checkResources({ ...roomy, loadAvgPerCore: 3.64 }, limits)).toEqual({
+      ok: false,
+      reason: 'load average 3.64 per core > 2',
+    });
+    expect(checkResources({ ...roomy, loadAvgPerCore: 2 }, limits)).toEqual({ ok: true });
+    expect(checkResources(roomy, limits)).toEqual({ ok: true });
   });
 
   it('holds on swapping whatever is free, and on the free limit when nothing swaps', () => {
@@ -244,6 +260,21 @@ describe('readHostLoad', () => {
     );
     expect(load.loadPerCore).toBeCloseTo(0.3, 5);
     expect(slept).toBe(CPU_SAMPLE_MS);
+  });
+
+  it('reports the 1-minute load average per core, uncapped', async () => {
+    const load = await readHostLoad(
+      { sysctl: async () => '50', docker: docker(`${4 * GIB}`, '') },
+      {
+        ...fakeOs([
+          [core(0, 0), core(0, 0)],
+          [core(300, 700), core(300, 700)],
+        ]),
+        loadAvg1: () => 7.2,
+      },
+    );
+    expect(load.loadAvgPerCore).toBeCloseTo(3.6, 5);
+    expect(load.loadPerCore).toBeCloseTo(0.3, 5);
   });
 
   it('leaves the CPU reading unknown when the CPU cannot be sampled', async () => {
