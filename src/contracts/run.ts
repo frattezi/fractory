@@ -101,7 +101,15 @@ export const RunResultSchema = z.discriminatedUnion('outcome', [
 ]);
 export type RunResult = z.infer<typeof RunResultSchema>;
 
-export const RunStatusSchema = z.enum(['queued', 'running', 'done', 'failed', 'needs-human']);
+/** `not-needed`: the tracker already shows the Ticket done, so the Run ended without work (not a failure). */
+export const RunStatusSchema = z.enum([
+  'queued',
+  'running',
+  'done',
+  'failed',
+  'needs-human',
+  'not-needed',
+]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 const TokenCount = z.number().int().nonnegative();
