@@ -1734,3 +1734,25 @@ describe('Recovery Runs', () => {
     expect((await h.registry.list()).map((r) => r.id)).toEqual(['f1']);
   });
 });
+
+describe('Tickets the tracker already shows done', () => {
+  it('ends a queued Run as not-needed and leaves the Ticket done', async () => {
+    const h = await makeHarness({ maxConcurrentRuns: 0 });
+    h.source.tickets.set('github:me/app#1', makeTicket(1, 'done'));
+    await h.registry.write(makeRun({ id: 'q1', status: 'queued' }));
+    await tick(h.deps);
+    const run = await h.registry.get('q1');
+    expect(run?.status).toBe('not-needed');
+    expect(h.source.tickets.get('github:me/app#1')?.status).toBe('done');
+  });
+
+  it('queues no Recovery Run for a failed Run and ends it as not-needed', async () => {
+    const h = await makeHarness({ maxConcurrentRuns: 0 });
+    h.source.tickets.set('github:me/app#1', makeTicket(1, 'done'));
+    await h.registry.write(makeRun({ id: 'f1', status: 'failed', failure: { kind: 'publish' } }));
+    await tick(h.deps);
+    const runs = await h.registry.list();
+    expect(runs.map((r) => [r.id, r.status])).toEqual([['f1', 'not-needed']]);
+    expect(h.source.tickets.get('github:me/app#1')?.status).toBe('done');
+  });
+});

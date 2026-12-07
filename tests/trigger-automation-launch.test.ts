@@ -9,7 +9,7 @@ import type { Trigger } from '../src/contracts/run.ts';
 import type { HostLoad } from '../src/policy/resources.ts';
 import { AutomationStore } from '../src/registry/automations.ts';
 import { tick } from '../src/trigger/tick.ts';
-import { type Harness, makeHarness, makeRun } from './trigger-helpers.ts';
+import { type Harness, makeHarness, makeRun, makeTicket } from './trigger-helpers.ts';
 
 const limits = ResourceLimitsSchema.parse({});
 const roomy: HostLoad = {
@@ -187,6 +187,7 @@ describe('Automation Run launches in the tick', () => {
       throw new Error('spawn refused');
     };
     await store(h).writeRun(automationRun());
+    h.source.tickets.set('github:me/app#1', makeTicket(1));
     await h.registry.write(queuedRun('ready', 1, { kind: 'ticket-ready' }));
 
     const summary = await tick(h.deps);

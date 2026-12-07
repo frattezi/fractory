@@ -228,6 +228,13 @@ export const WORK_MODE_CLAUDE_SETTINGS = {
   includeCoAuthoredBy: false,
 } as const;
 
+class NoCommits extends Error {
+  constructor() {
+    super('the agent reported done but made no commits');
+    this.name = 'NoCommits';
+  }
+}
+
 class AlreadyOnBase extends Error {
   constructor(readonly base: string) {
     super(`nothing is left to publish: the change is already on ${base}`);
@@ -1046,6 +1053,15 @@ class Executor {
     };
   }
 
+  /** A failed read proves nothing: only a Ticket the tracker answers for as done counts. */
+  private async isDone(source: TicketSource, ref: string): Promise<boolean> {
+    try {
+      return (await source.get(ref)).status === 'done';
+    } catch {
+      return false;
+    }
+  }
+
   /** The Ticket's change is already on the base: close its open PR and the Ticket, saying so. */
   private async closeAsLanded(
     record: RunRecord,
@@ -1182,7 +1198,7 @@ class Executor {
     if (!(ahead > 0)) {
       // Only a follow-up has earlier work that may have landed elsewhere; a first Run still fails.
       if (record.trigger.kind === 'conflict') throw new AlreadyOnBase(base);
-      throw new Error('the agent reported done but made no commits');
+      throw new NoCommits();
     }
 
     if (config.mode === 'work') {
@@ -1587,6 +1603,18 @@ class Executor {
     }
 
     const ticket = await source.get(record.ticketRef);
+    if (
+      ticket.status === 'done' &&
+      (record.trigger.kind === 'ticket-ready' || record.trigger.kind === 'recovery')
+    ) {
+      // Closed outside the factory: do not reopen it, change its labels or retry it.
+      const summary = `Not needed: ${record.ticketRef} is already done in the tracker.`;
+      await this.log(record, summary);
+      return this.finish(record.id, {
+        status: 'not-needed',
+        result: { outcome: 'done', summary },
+      });
+    }
     const rules = await (this.deps.readRules ?? defaultReadRules)();
     const followUp = await this.followUp(record);
     // Material Fractory could not load is a failure of Fractory's, not a question for the owner.
@@ -2064,6 +2092,14 @@ class Executor {
       }
       if (error instanceof HookRefused) {
         return this.hookRefused(record, error, source);
+      }
+      if (error instanceof NoCommits && (await this.isDone(source, record.ticketRef))) {
+        const summary = `Not needed: ${record.ticketRef} is already done in the tracker and the agent made no commits.`;
+        await this.log(record, summary);
+        return this.finish(record.id, {
+          status: 'not-needed',
+          result: { outcome: 'done', summary },
+        });
       }
       await this.log(record, `publishing failed: ${message(error)}`);
       return this.finish(record.id, {
