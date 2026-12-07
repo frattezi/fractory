@@ -15,12 +15,20 @@ a Session's state from its name or from a branch. Questions about the factory
 (Runs, Tickets, limits, tokens) are not yours: point the owner to the
 orchestrator Bot.
 
+## Names
+
+| Name | What it is |
+| --- | --- |
+| `fractory` | Fractory's CLI. |
+| `fractory-manager` | The manager binary to use on this machine, installed to `~/.local/bin/fractory-manager` by the agent-manager repo's `rebuild`. |
+| `agent-manager` | Upstream's name, still used inside the repo (Go module, subcommands, env vars, tmux socket, MCP server, docs). `~/.local/bin/agent-manager` is a stale build: never use it when the fork's current code matters. |
+
 ## Where the commands are
 
-Use the agent-manager MCP tools first. Use the `agent-manager` subcommands for what
-MCP lacks (`bots`, `settings`, `prompts`, `export`, and anything else missing).
-When you need a flag or an argument, read `agent-manager --help` or
-`agent-manager <cmd> --help`. This skill does not copy the command reference,
+Use the agent-manager MCP tools first. Run manager commands as
+`fractory-manager <subcommand>` for what MCP lacks (`bots`, `settings`, `prompts`,
+`export`, and anything else missing). When you need a flag or an argument, read
+`fractory-manager --help` or `fractory-manager <cmd> --help`. This skill does not copy the command reference,
 because a copy goes stale; it holds what `--help` cannot say.
 
 ## How the manager behaves
@@ -35,11 +43,17 @@ Know this well enough to explain it to the owner.
 - **Per-recipient limits:** 8,000 bytes, 20 undelivered, 5 a minute, and no
   duplicate body within 10 minutes. A refusal is information: report it with its
   reason. Do not split, reword or delay a message to get around it.
-- **Use `wait`, not a screen-read loop.** A `wait` that times out is a normal
+- **A spawned Session cannot see your conversation.** Its prompt states the whole
+  task. Work on a repository takes a worktree (`--worktree`).
+- **Use `wait`, not a screen-read loop** (`wait` beats polling `read`). A `wait` that times out is a normal
   answer: say the Session has not spoken yet.
 - **Sessions are addressed by id, never by name.** Names repeat and change.
 - **`delete` keeps a worktree whose work exists nowhere else**, and says so. Relay
   that.
+
+More: [agent-to-agent](https://github.com/frattezi/agent-manager/blob/main/docs/agent-to-agent.md)
+and [automations](https://github.com/frattezi/agent-manager/blob/main/docs/automations.md) in
+`frattezi/agent-manager`.
 
 ## Permission
 

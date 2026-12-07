@@ -1,6 +1,6 @@
 ---
 name: to-spec
-description: Turn a grilled Goal into a Spec file at docs/specs/NNNN-slug.md and stop at the Spec Gate. Use after grill-with-docs, when the owner says the Goal is agreed; does not interview and never creates Tickets.
+description: Turn a grilled Goal into a Spec file at docs/specs/NNNN-slug.md and pass the Spec Gate. Use after grill-with-docs, when the owner says the Goal is agreed; does not interview and never creates Tickets.
 license: MIT
 metadata:
   source: https://github.com/mattpocock/skills (to-spec)
@@ -21,7 +21,7 @@ Take the current conversation and the codebase and write a **Spec**: a Goal afte
    the project's design canvas, named `<feature>-v<version>`. Link that page from the Spec's
    `## Design` section and do not describe the screens in prose. If the Goal touches the interface
    and no such page exists, the Goal is not grilled: send the owner back to `grill-with-docs`.
-7. **Stop at the Spec Gate.** Tell the owner where the file is and ask them to approve it. Do not run `to-tickets`, create Tickets or start any implementation until they say it is approved. When they approve, set `Status: accepted (<date>)` in the file.
+7. **Pass the Spec Gate.** The owner's yes to the Goal's decisions and design during `grill-with-docs` passes it. Commit and merge the Spec, set `Status: accepted (<date>)`, and list the process decisions you made (layout, test seams, Ticket slicing, blockers) so the owner can veto them. Then go on to `to-tickets` without stopping. Stop only when the decisions or the design were not approved: tell the owner where the file is, ask them to approve it, and do not run `to-tickets` until they do.
 
 In a Work Mode repo (`fractory config show` reports `"mode": "work"`) the Spec is committed to a shared repository: write it as a developer would, with no mention of Fractory, agents, Claude or AI tooling.
 
