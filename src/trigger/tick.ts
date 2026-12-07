@@ -11,6 +11,7 @@ import {
   type RunRecord,
   type Trigger,
   answerKey,
+  isRecoverable,
   rerunKey,
   runKey,
 } from '../contracts/run.ts';
@@ -458,6 +459,38 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
           .catch((e) => fail(`status ${target.ticketRef}`, e));
       } catch (error) {
         fail(`Re-run request ${runId}`, error);
+      }
+    }
+  };
+
+  /**
+   * A Ticket the tracker already shows done needs no Run: its queued Runs and its failed Run that
+   * a Recovery would retry end as `not-needed`, and the Ticket is left as it is. A failed read
+   * proves nothing, so the Run stays as it was.
+   */
+  const handleClosedTickets = async (repoPath: string, source: TicketSource): Promise<void> => {
+    const all = (await registry.list()).filter((r) => r.repoPath === repoPath).sort(byCreatedAt);
+    const latestByTicket = new Map<TicketRef, RunRecord>();
+    for (const run of all) latestByTicket.set(run.ticketRef, run);
+    const candidates = all.filter(
+      (r) =>
+        (r.status === 'queued' &&
+          (r.trigger.kind === 'ticket-ready' || r.trigger.kind === 'recovery')) ||
+        (latestByTicket.get(r.ticketRef) === r && isRecoverable(r)),
+    );
+    for (const run of candidates) {
+      try {
+        const ticket = await source.get(run.ticketRef);
+        if (ticket.status !== 'done') continue;
+        const summary = `Not needed: ${run.ticketRef} is already done in the tracker.`;
+        await registry.update(run.id, {
+          status: 'not-needed',
+          finishedAt: deps.now().toISOString(),
+          result: { outcome: 'done', summary },
+        });
+        log.info(`${run.id} ${summary}`);
+      } catch (error) {
+        fail(`closed ticket check ${run.ticketRef}`, error);
       }
     }
   };
@@ -956,6 +989,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
         await markDead(repoPath);
         await handleReruns(repoPath, source);
         await handleAnswers(repoPath, config, source);
+        await handleClosedTickets(repoPath, source);
         await handleRecoveries(repoPath, config, source);
         await handlePrs(repoPath, config, source, me);
         await handleAmComments(repoPath, source);
