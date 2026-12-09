@@ -31,6 +31,8 @@ describe('withPublishLock', () => {
         { dir, pollMs: 5 },
       );
     await Promise.all([publish('a'), publish('b')]);
-    expect(events).toEqual(['a start', 'a end', 'b start', 'b end']);
+    // The lock promises no overlap, not an order: either publish may take it first.
+    const [first, second] = events[0] === 'a start' ? ['a', 'b'] : ['b', 'a'];
+    expect(events).toEqual([`${first} start`, `${first} end`, `${second} start`, `${second} end`]);
   });
 });
