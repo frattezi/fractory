@@ -340,6 +340,7 @@ export const tick = async (deps: TickDeps): Promise<TickSummary> => {
           const comment = feedbackItems(pr).find(
             (f) =>
               f.author !== me &&
+              !f.bot &&
               !known.has(
                 runKey(latest.ticketRef, {
                   kind: 'review-comment',
