@@ -3,7 +3,9 @@ import type { PullRequest } from '../contracts/pull-request-snapshot.ts';
 import { loadFailedCiLog } from './ci-log.ts';
 import { type Exec, defaultExec } from './exec.ts';
 
-const AuthorSchema = z.object({ login: z.string().nullish() }).nullish();
+const AuthorSchema = z
+  .object({ login: z.string().nullish(), is_bot: z.boolean().nullish() })
+  .nullish();
 
 const CheckSchema = z.object({
   status: z.string().nullish(),
@@ -67,9 +69,14 @@ export const summarizeChecks = (checks: PrView['statusCheckRollup']): ChecksSumm
 export interface ReviewFeedback {
   id: string;
   author: string | undefined;
+  /** `gh` flags bot accounts (`is_bot`); GitHub Apps also carry a `[bot]` login suffix. */
+  bot: boolean;
 }
 
-/** Review bodies and PR comments a human wrote, oldest first. Plain approvals are not feedback. */
+const isBot = (a: z.infer<typeof AuthorSchema>): boolean =>
+  a?.is_bot === true || (a?.login ?? '').endsWith('[bot]');
+
+/** Review bodies and PR comments, bots included (see `bot`), oldest first. Plain approvals are not feedback. */
 export const feedbackItems = (pr: PrView): ReviewFeedback[] => {
   const reviews = pr.reviews
     .filter((r) => {
@@ -77,10 +84,10 @@ export const feedbackItems = (pr: PrView): ReviewFeedback[] => {
       if (state === 'CHANGES_REQUESTED') return true;
       return state === 'COMMENTED' && (r.body ?? '').trim() !== '';
     })
-    .map((r) => ({ id: r.id, author: r.author?.login ?? undefined }));
+    .map((r) => ({ id: r.id, author: r.author?.login ?? undefined, bot: isBot(r.author) }));
   const comments = pr.comments
     .filter((c) => (c.body ?? '').trim() !== '')
-    .map((c) => ({ id: c.id, author: c.author?.login ?? undefined }));
+    .map((c) => ({ id: c.id, author: c.author?.login ?? undefined, bot: isBot(c.author) }));
   return [...reviews, ...comments];
 };
 

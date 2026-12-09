@@ -1213,6 +1213,24 @@ describe('PR handling', () => {
     expect(followUps[0]?.trigger).toMatchObject({ commentId: 'c-human' });
   });
 
+  it('ignores comments from bot authors', async () => {
+    const h = await withPr();
+    h.gh.prs.set(
+      PR_URL,
+      makePr({
+        comments: [
+          { id: 'c-app', author: { login: 'github-actions[bot]' }, body: 'APP deployed' },
+          { id: 'c-flag', author: { login: 'ci', is_bot: true }, body: 'built' },
+          { id: 'c-human', author: { login: 'pedro' }, body: 'rename this' },
+        ],
+      }),
+    );
+    await tick(h.deps);
+    const followUps = (await h.registry.list()).filter((r) => r.trigger.kind === 'review-comment');
+    expect(followUps).toHaveLength(1);
+    expect(followUps[0]?.trigger).toMatchObject({ commentId: 'c-human' });
+  });
+
   it('does nothing about comments when the gh user cannot be read', async () => {
     const h = await withPr();
     h.gh.user = new Error('network');
